@@ -11,8 +11,8 @@
 
 | 파일 | 설명 |
 |---|---|
-| `site/index.html` | 데모 전체 (HTML 한 파일, CDN으로 Three.js·Tailwind 불러옴) |
-| `.github/workflows/deploy.yml` | GitHub Pages 자동 배포 워크플로 |
+| `index.html` | 데모 전체 (HTML 한 파일, CDN으로 Three.js·Tailwind 불러옴) |
+| `.nojekyll` | Jekyll 빌드를 건너뛰어 HTML을 그대로 서비스 |
 
 ## 조작
 
