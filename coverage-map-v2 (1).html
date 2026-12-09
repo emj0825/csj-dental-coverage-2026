@@ -1,0 +1,1646 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>「닦였는지가 아니라, 닿았는지」 — 치위생 3D 커버리지 지도</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Noto+Sans+KR:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+
+  <style>
+    :root {
+      --bg-dark: #090d16;
+      --panel-bg: rgba(13, 19, 33, 0.88);
+      --panel-border: rgba(56, 189, 248, 0.24);
+      --accent-blue: #3b82f6;
+      --accent-gray: #64748b;
+      --accent-cyan: #22d3ee;
+      color-scheme: dark;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+      background-color: var(--bg-dark);
+      font-family: 'Noto Sans KR', -apple-system, BlinkMacSystemFont, sans-serif;
+      color: #f1f5f9; touch-action: none;
+    }
+    .font-mono-num { font-family: 'JetBrains Mono', monospace; font-variant-numeric: tabular-nums; }
+    .clinic-glass {
+      background: var(--panel-bg);
+      backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+      border: 1px solid var(--panel-border);
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    }
+    .clinic-glass-subtle { background: rgba(15, 23, 42, 0.74); border: 1px solid rgba(148, 163, 184, 0.16); }
+    .custom-scroll::-webkit-scrollbar { width: 5px; }
+    .custom-scroll::-webkit-scrollbar-track { background: rgba(15, 23, 42, 0.4); border-radius: 999px; }
+    .custom-scroll::-webkit-scrollbar-thumb { background: rgba(59, 130, 246, 0.45); border-radius: 999px; }
+    @keyframes pulse-cyan {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(34, 211, 238, 0.65); }
+      50% { box-shadow: 0 0 0 8px rgba(34, 211, 238, 0); }
+    }
+    .live-dot { animation: pulse-cyan 1.8s infinite; }
+    @keyframes spin-slow { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+    .cup-spin { transform-origin: 12px 12px; animation: spin-slow 0.8s linear infinite; }
+    #canvas-container {
+      position: fixed; inset: 0; width: 100%; height: 100%; z-index: 1; cursor: none;
+      background: radial-gradient(circle at 42% 48%, #131c31 0%, #090d16 68%, #05080f 100%);
+    }
+    canvas { display: block; width: 100%; height: 100%; }
+    #custom-tool-cursor {
+      position: fixed; top: 0; left: 0; z-index: 25; pointer-events: none;
+      transform: translate3d(-9999px, -9999px, 0); will-change: transform; transition: opacity 0.12s ease;
+    }
+  </style>
+</head>
+<body>
+  <!-- 3D 캔버스 컨테이너 -->
+  <div id="canvas-container"></div>
+
+  <!-- 2D 기구 펜 커서 (초음파 스케일러 / 콘트라 앵글 러버컵) -->
+  <div id="custom-tool-cursor" class="opacity-0">
+    <div id="cursor-svg-scaler" class="relative">
+      <span id="scaler-contact-dot" class="absolute -left-[4px] -top-[4px] w-2 h-2 rounded-full bg-cyan-200 shadow-[0_0_10px_#22d3ee] transition-transform duration-75"></span>
+      <svg width="60" height="60" viewBox="0 0 60 60" fill="none" class="drop-shadow-[0_8px_14px_rgba(0,0,0,0.75)]">
+        <path d="M3 3 C 5 8, 9 12, 14 15" stroke="#22d3ee" stroke-width="2.2" stroke-linecap="round"/>
+        <path d="M14 15 L 19 20" stroke="#e2e8f0" stroke-width="3.2" stroke-linecap="round"/>
+        <path d="M19 20 L 26 27" stroke="#94a3b8" stroke-width="5.0" stroke-linecap="round"/>
+        <path d="M26 27 L 53 54" stroke="url(#scalerPenGrad)" stroke-width="8" stroke-linecap="round"/>
+        <path d="M28 29 L 33 34" stroke="#22d3ee" stroke-width="8.4" stroke-linecap="round"/>
+        <path d="M47 48 L 53 54" stroke="#0284c7" stroke-width="6.5" stroke-linecap="round"/>
+        <defs>
+          <linearGradient id="scalerPenGrad" x1="26" y1="27" x2="53" y2="54" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="#475569"/><stop offset="50%" stop-color="#1e293b"/><stop offset="100%" stop-color="#0f172a"/>
+          </linearGradient>
+        </defs>
+      </svg>
+    </div>
+    <div id="cursor-svg-polishing" class="hidden relative">
+      <span id="polishing-contact-ring" class="absolute left-[2px] top-[2px] w-5 h-5 rounded-full border-2 border-cyan-300 bg-cyan-400/30 shadow-[0_0_14px_rgba(34,211,238,0.85)] transition-transform duration-75"></span>
+      <svg width="64" height="64" viewBox="0 0 64 64" fill="none" class="drop-shadow-[0_8px_14px_rgba(0,0,0,0.75)]">
+        <g class="cup-spin">
+          <circle cx="12" cy="12" r="5.5" fill="#38bdf8" fill-opacity="0.92" stroke="#e0f2fe" stroke-width="1.5"/>
+          <path d="M8.5 12 H15.5 M12 8.5 V15.5" stroke="#ffffff" stroke-width="1.4" stroke-linecap="round"/>
+        </g>
+        <path d="M16 16 L 20.5 20.5" stroke="#0ea5e9" stroke-width="6.4" stroke-linecap="round"/>
+        <path d="M20.5 20.5 L 26.5 26.5" stroke="#cbd5e1" stroke-width="6.2" stroke-linecap="round"/>
+        <path d="M26.5 26.5 L 55 55" stroke="url(#polishPenGrad)" stroke-width="8" stroke-linecap="round"/>
+        <path d="M30.5 30.5 L 34.5 34.5" stroke="#22d3ee" stroke-width="8.4" stroke-linecap="round"/>
+        <defs>
+          <linearGradient id="polishPenGrad" x1="26.5" y1="26.5" x2="55" y2="55" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="#475569"/><stop offset="50%" stop-color="#1e293b"/><stop offset="100%" stop-color="#0f172a"/>
+          </linearGradient>
+        </defs>
+      </svg>
+    </div>
+  </div>
+
+  <!-- 상단 헤더 및 시점·시연 컨트롤 -->
+  <header class="fixed top-3 left-3 right-3 lg:right-[374px] z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+    <div class="pointer-events-auto clinic-glass rounded-2xl px-3.5 py-2 flex items-center gap-3">
+      <div class="w-8 h-8 rounded-xl bg-gradient-to-br from-blue-500 to-cyan-400 flex items-center justify-center shadow-lg shadow-cyan-500/30 shrink-0">
+        <svg class="w-4 h-4 text-slate-950" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+          <path d="M12 3c-2.5 0-4.5 1.5-5.5 3.5C5.2 9 5.5 13 6.8 17c.6 1.8 1.6 3.5 2.7 3.5 1 0 1.4-2.2 2.5-2.2s1.5 2.2 2.5 2.2c1.1 0 2.1-1.7 2.7-3.5 1.3-4 1.6-8 .3-10.5C16.5 4.5 14.5 3 12 3z"/>
+        </svg>
+      </div>
+      <div>
+        <div class="flex items-center gap-2">
+          <h1 class="text-sm sm:text-base font-extrabold tracking-tight text-white">「닦였는지가 아니라, 닿았는지」</h1>
+          <span id="top-instrument-badge" class="hidden md:inline-block px-2 py-0.5 rounded-full text-[10px] font-bold bg-cyan-500/15 text-cyan-300 border border-cyan-400/30">
+            초음파 스케일러 (0.5x) · 128면 기준
+          </span>
+        </div>
+        <p class="text-[11px] text-slate-400 hidden sm:block">치경부(치은경계부) · 치간 인접면 실시간 3D 커버리지 지도</p>
+      </div>
+    </div>
+
+    <div class="pointer-events-auto flex items-center gap-2">
+      <div class="clinic-glass rounded-xl p-1 flex items-center gap-1">
+        <button id="btn-view-all" onclick="setCameraView('all')" class="view-btn px-2.5 py-1.5 rounded-lg text-xs font-bold bg-blue-600 text-white shadow-sm transition-all">전체</button>
+        <button id="btn-view-buccal" onclick="setCameraView('buccal')" class="view-btn px-2.5 py-1.5 rounded-lg text-xs font-bold text-slate-300 hover:text-white transition-all">순면·협면</button>
+        <button id="btn-view-lingual" onclick="setCameraView('lingual')" class="view-btn px-2.5 py-1.5 rounded-lg text-xs font-bold text-slate-300 hover:text-white transition-all">설면·구개면</button>
+      </div>
+      <button id="btn-demo-toggle" onclick="toggleDemo()" class="clinic-glass hover:border-cyan-400/60 rounded-xl px-3.5 py-2 text-xs font-extrabold text-white flex items-center gap-2 shadow-lg transition-all active:scale-95">
+        <span class="w-2 h-2 rounded-full bg-cyan-400 live-dot"></span>
+        <svg id="demo-play-icon" class="w-3.5 h-3.5 text-cyan-300" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+        <span id="demo-btn-label">4단계 시연 재생</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- 4단계 자동 시연 진행 배너 -->
+  <div id="demo-stage-banner" class="hidden fixed top-[70px] left-3 right-3 lg:right-[374px] z-20 pointer-events-none flex justify-center">
+    <div class="clinic-glass rounded-2xl px-4 py-2.5 border-cyan-400/40 flex flex-wrap items-center justify-between gap-3 max-w-2xl w-full shadow-2xl">
+      <div class="flex items-center gap-2.5">
+        <span id="demo-stage-badge" class="px-2 py-0.5 rounded-md text-[11px] font-extrabold font-mono-num bg-cyan-500/20 text-cyan-300 border border-cyan-400/40">1단계 / 4단계</span>
+        <span id="demo-stage-title" class="text-xs sm:text-sm font-bold text-white">상악 순·협면 (왼쪽 끝 #28 → 오른쪽 끝 #18)</span>
+      </div>
+      <div class="flex items-center gap-1.5">
+        <span id="stage-dot-1" class="w-6 h-1.5 rounded-full bg-cyan-400 transition-all"></span>
+        <span id="stage-dot-2" class="w-6 h-1.5 rounded-full bg-slate-700 transition-all"></span>
+        <span id="stage-dot-3" class="w-6 h-1.5 rounded-full bg-slate-700 transition-all"></span>
+        <span id="stage-dot-4" class="w-6 h-1.5 rounded-full bg-slate-700 transition-all"></span>
+      </div>
+    </div>
+  </div>
+
+  <!-- 하단 범례 가이드 (미도달 영역: 슬레이트 회색) -->
+  <div class="fixed bottom-3 left-3 z-20 hidden sm:flex items-center gap-3.5 px-3.5 py-2 rounded-xl clinic-glass text-xs">
+    <div class="flex items-center gap-1.5">
+      <span class="w-3 h-3 rounded-sm bg-[#2563eb] inline-block shadow shadow-blue-500/50"></span>
+      <span class="text-slate-200 font-medium">도달 스트로크</span>
+    </div>
+    <div class="flex items-center gap-1.5">
+      <span class="w-3 h-3 rounded-sm bg-[#64748b] border border-slate-400/60 inline-block shadow shadow-slate-500/40"></span>
+      <span class="text-slate-200 font-medium">미도달 영역</span>
+    </div>
+    <div class="h-3.5 w-px bg-slate-700"></div>
+    <span class="text-cyan-300 font-semibold text-[11px]">영역 80% 채움 시 자동 100% 완성</span>
+    <div class="h-3.5 w-px bg-slate-700"></div>
+    <span class="text-slate-400 text-[11px]">치아 위 드로잉 · 배경 드래그 3D 회전</span>
+  </div>
+
+  <!-- 모바일 임상 패널 토글 버튼 -->
+  <button id="btn-panel-toggle" onclick="toggleMobilePanel()" class="lg:hidden fixed bottom-3 right-3 z-30 flex items-center gap-2 px-3.5 py-2.5 rounded-xl clinic-glass border-cyan-400/40 text-xs font-bold text-white shadow-xl">
+    <span id="mobile-mini-pct" class="font-mono-num text-cyan-300">0.0%</span>
+    <span>임상 패널</span>
+    <svg id="panel-chevron" class="w-4 h-4 text-slate-300 transition-transform" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 15l-6-6-6 6"/></svg>
+  </button>
+
+  <!-- 우측 임상 컨트롤 사이드바 -->
+  <aside id="right-panel" class="fixed bottom-14 lg:bottom-3 right-3 top-auto lg:top-3 w-[calc(100%-24px)] sm:w-[354px] max-h-[80vh] lg:max-h-none z-20 rounded-2xl clinic-glass p-3.5 flex flex-col gap-2.5 overflow-y-auto custom-scroll transition-all duration-300">
+    <div>
+      <div class="flex items-center justify-between mb-1.5">
+        <span class="text-[11px] font-bold uppercase tracking-wider text-slate-400">작업 모드 & 펜 커서 전환</span>
+        <span id="mode-spec-tag" class="text-[11px] font-semibold text-cyan-300">교합면 제외 4면</span>
+      </div>
+      <div class="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-950/80 border border-slate-800">
+        <button id="btn-mode-scaling" onclick="setWorkMode('scaling')" class="py-2 px-2 rounded-lg text-xs font-bold transition-all bg-blue-600 text-white shadow-md shadow-blue-600/30 flex flex-col items-center">
+          <span>스케일링 모드</span><span class="text-[10px] font-mono-num opacity-90 mt-0.5">128면 · 0.5x</span>
+        </button>
+        <button id="btn-mode-polishing" onclick="setWorkMode('polishing')" class="py-2 px-2 rounded-lg text-xs font-bold transition-all text-slate-400 hover:text-white flex flex-col items-center">
+          <span>치면세마 모드</span><span class="text-[10px] font-mono-num opacity-90 mt-0.5">160면 · 3x</span>
+        </button>
+      </div>
+      <div class="mt-2 px-2.5 py-2 rounded-xl bg-slate-900/80 border border-slate-800/90 flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2 min-w-0">
+          <span id="inst-dot" class="w-2.5 h-2.5 rounded-full bg-cyan-400 shrink-0"></span>
+          <div class="min-w-0">
+            <div id="inst-title" class="text-[11px] font-bold text-slate-100 truncate">초음파 스케일러 펜 커서</div>
+            <div id="inst-desc" class="text-[10px] text-slate-400 truncate">치경부·인접면 0.5x 정밀 선 · 연속 경로</div>
+          </div>
+        </div>
+        <div class="flex items-center gap-1.5 shrink-0 px-2 py-1 rounded-lg bg-slate-950 border border-slate-800">
+          <span class="text-[10px] text-slate-400">방식</span>
+          <span id="brush-preview-dot" class="inline-block w-1.5 h-1.5 rounded-full bg-cyan-400 transition-all"></span>
+          <span id="brush-scale-label" class="text-[11px] font-bold font-mono-num text-cyan-300">0.5x</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- 실시간 기구 도달률 요약 -->
+    <div class="p-3 rounded-xl clinic-glass-subtle">
+      <div class="flex items-baseline justify-between mb-1">
+        <div>
+          <span class="text-xs font-semibold text-slate-300">실시간 기구 도달률</span>
+          <span id="benchmark-badge" class="ml-1.5 px-1.5 py-0.5 rounded text-[10px] font-bold bg-blue-500/20 text-blue-300 border border-blue-400/30">한 명당 128면</span>
+        </div>
+        <span id="total-pct-text" class="text-2xl font-extrabold font-mono-num text-white">0.0%</span>
+      </div>
+      <div class="w-full h-2.5 rounded-full bg-slate-900 overflow-hidden border border-slate-800 my-2">
+        <div id="total-progress-bar" class="h-full rounded-full bg-gradient-to-r from-blue-500 to-cyan-400 transition-all duration-150" style="width: 0%"></div>
+      </div>
+      <div class="grid grid-cols-3 gap-1.5 pt-1 text-center">
+        <div class="p-1.5 rounded-lg bg-slate-900/80">
+          <div class="text-[10px] text-slate-400">기준 총 면수</div>
+          <div id="stat-total-faces" class="text-xs font-bold font-mono-num text-slate-200 mt-0.5">128면</div>
+        </div>
+        <div class="p-1.5 rounded-lg bg-blue-950/40 border border-blue-500/20">
+          <div class="text-[10px] text-blue-300">완성 면수 (≥80%)</div>
+          <div id="stat-touched-faces" class="text-xs font-bold font-mono-num text-blue-400 mt-0.5">0면</div>
+        </div>
+        <div class="p-1.5 rounded-lg bg-slate-800/65 border border-slate-500/25">
+          <div class="text-[10px] text-slate-300">남은 면 수</div>
+          <div id="stat-remaining-faces" class="text-xs font-bold font-mono-num text-slate-300 mt-0.5">128면</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 2D 치열 미니 지도 (FDI) -->
+    <div class="p-3 rounded-xl clinic-glass-subtle">
+      <div class="flex items-center justify-between mb-1.5">
+        <span class="text-xs font-bold text-slate-200">2D 치열 미니 지도 (FDI)</span>
+        <span class="text-[10px] text-slate-400">치아 탭 시 포커스</span>
+      </div>
+      <div class="w-full rounded-lg bg-slate-950/85 border border-slate-800/90 p-1.5">
+        <canvas id="minimap-canvas" width="310" height="142" class="w-full h-[130px] cursor-pointer"></canvas>
+      </div>
+    </div>
+
+    <!-- 현재 작업 치아 상세 카드 -->
+    <div class="p-3 rounded-xl clinic-glass-subtle">
+      <div class="flex items-center justify-between mb-1">
+        <span class="text-[11px] font-semibold text-slate-400">현재 작업 치아 (80% 스냅 기준)</span>
+        <span id="active-tooth-type" class="text-[10px] font-medium px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">대기 중</span>
+      </div>
+      <div class="flex items-center justify-between gap-2">
+        <div id="active-tooth-name" class="text-xs sm:text-sm font-bold text-white truncate">치아 표면을 문질러 드로잉하세요</div>
+        <span id="active-tooth-pct" class="text-sm font-extrabold font-mono-num text-cyan-300 shrink-0">--%</span>
+      </div>
+      <div class="w-full h-1.5 rounded-full bg-slate-900 overflow-hidden mt-2">
+        <div id="active-tooth-bar" class="h-full rounded-full bg-cyan-400 transition-all duration-150" style="width: 0%"></div>
+      </div>
+      <div id="active-zone-pills" class="mt-2 flex flex-wrap gap-1"></div>
+    </div>
+
+    <!-- 하단 액션 버튼 -->
+    <div class="grid grid-cols-5 gap-2 mt-auto pt-1">
+      <button onclick="openSummaryModal()" class="col-span-3 py-2.5 px-3 rounded-xl text-xs font-extrabold bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white shadow-lg shadow-blue-900/40 border border-blue-400/30 transition-all active:scale-95 flex items-center justify-center gap-1.5">
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11"/></svg>
+        <span>1차 마무리</span>
+      </button>
+      <button onclick="resetSimulation()" class="col-span-2 py-2.5 px-3 rounded-xl text-xs font-bold bg-slate-800/90 hover:bg-slate-700 text-slate-200 border border-slate-600/50 transition-all active:scale-95 flex items-center justify-center gap-1">
+        <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+        <span>다시 시작</span>
+      </button>
+    </div>
+  </aside>
+
+  <!-- 1차 마무리 점검 리포트 모달 (슬레이트 회색 강조 테마) -->
+  <div id="summary-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-sm">
+    <div class="w-full max-w-lg rounded-2xl clinic-glass border-slate-700/80 p-5 flex flex-col max-h-[84vh] shadow-2xl">
+      <div class="flex items-start justify-between gap-3 pb-3 border-b border-slate-800">
+        <div>
+          <div class="flex items-center gap-2">
+            <span class="px-2 py-0.5 rounded text-[11px] font-bold bg-slate-500/25 text-slate-200 border border-slate-400/35">1차 마무리 점검 리포트</span>
+            <span id="modal-mode-label" class="text-xs text-slate-400">스케일링 모드 (32치 × 4면 = 128면 기준)</span>
+          </div>
+          <h2 class="text-lg font-extrabold text-white mt-1">미도달 사각지대(회색 영역) 요약</h2>
+        </div>
+        <button onclick="closeSummaryModal()" class="p-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-300">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div class="grid grid-cols-3 gap-2.5 my-3">
+        <div class="p-2.5 rounded-xl bg-slate-900/90 border border-slate-800">
+          <div class="text-[11px] text-slate-400">전체 도달률</div>
+          <div id="modal-pct" class="text-lg font-extrabold font-mono-num text-cyan-300 mt-0.5">0.0%</div>
+        </div>
+        <div class="p-2.5 rounded-xl bg-blue-950/35 border border-blue-500/25">
+          <div class="text-[11px] text-blue-300">완성 면수 (≥80%)</div>
+          <div id="modal-touched" class="text-lg font-extrabold font-mono-num text-blue-400 mt-0.5">0면</div>
+        </div>
+        <div class="p-2.5 rounded-xl bg-slate-800/65 border border-slate-500/30">
+          <div class="text-[11px] text-slate-300">미달 잔여 면수</div>
+          <div id="modal-missed" class="text-lg font-extrabold font-mono-num text-slate-200 mt-0.5">128면</div>
+        </div>
+      </div>
+      <div class="text-xs font-bold text-slate-300 mb-2 flex items-center justify-between">
+        <span>치아별 미도달 부위 목록 (항목 선택 시 3D 카메라 포커스)</span>
+        <span id="modal-tooth-count" class="text-slate-300 font-mono-num">32개 치아 잔여</span>
+      </div>
+      <div id="missed-list-container" class="flex-1 overflow-y-auto custom-scroll space-y-1.5 pr-1"></div>
+      <div class="pt-3 mt-3 border-t border-slate-800 flex items-center justify-end gap-2">
+        <button onclick="closeSummaryModal()" class="px-4 py-2 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-500 text-white transition-all">보완 작업 계속하기</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const TYPE_KOREAN = {
+      incisor: '전치 (절단연·설면와·우각상징)',
+      canine: '견치 (뾰족한 단일 교두)',
+      premolar: '소구치 (협·설 2교두)',
+      molar: '대구치 (넓은 4~5교두 교합면)'
+    };
+
+    const TOOTH_SPECS = [
+      { fdi: 11, arch: 'upper', side: 'R', posIdx: 0, type: 'incisor',  label: '상악 우측 중절치',   w: 0.86, h: 1.08, d: 0.72 },
+      { fdi: 12, arch: 'upper', side: 'R', posIdx: 1, type: 'incisor',  label: '상악 우측 측절치',   w: 0.68, h: 0.98, d: 0.64 },
+      { fdi: 13, arch: 'upper', side: 'R', posIdx: 2, type: 'canine',   label: '상악 우측 견치',     w: 0.76, h: 1.06, d: 0.80 },
+      { fdi: 14, arch: 'upper', side: 'R', posIdx: 3, type: 'premolar', label: '상악 우측 제1소구치', w: 0.72, h: 0.88, d: 0.88 },
+      { fdi: 15, arch: 'upper', side: 'R', posIdx: 4, type: 'premolar', label: '상악 우측 제2소구치', w: 0.68, h: 0.84, d: 0.86 },
+      { fdi: 16, arch: 'upper', side: 'R', posIdx: 5, type: 'molar',    label: '상악 우측 제1대구치', w: 1.04, h: 0.80, d: 1.08 },
+      { fdi: 17, arch: 'upper', side: 'R', posIdx: 6, type: 'molar',    label: '상악 우측 제2대구치', w: 0.96, h: 0.76, d: 1.02 },
+      { fdi: 18, arch: 'upper', side: 'R', posIdx: 7, type: 'molar',    label: '상악 우측 제3대구치', w: 0.88, h: 0.72, d: 0.94 },
+
+      { fdi: 21, arch: 'upper', side: 'L', posIdx: 0, type: 'incisor',  label: '상악 좌측 중절치',   w: 0.86, h: 1.08, d: 0.72 },
+      { fdi: 22, arch: 'upper', side: 'L', posIdx: 1, type: 'incisor',  label: '상악 좌측 측절치',   w: 0.68, h: 0.98, d: 0.64 },
+      { fdi: 23, arch: 'upper', side: 'L', posIdx: 2, type: 'canine',   label: '상악 좌측 견치',     w: 0.76, h: 1.06, d: 0.80 },
+      { fdi: 24, arch: 'upper', side: 'L', posIdx: 3, type: 'premolar', label: '상악 좌측 제1소구치', w: 0.72, h: 0.88, d: 0.88 },
+      { fdi: 25, arch: 'upper', side: 'L', posIdx: 4, type: 'premolar', label: '상악 좌측 제2소구치', w: 0.68, h: 0.84, d: 0.86 },
+      { fdi: 26, arch: 'upper', side: 'L', posIdx: 5, type: 'molar',    label: '상악 좌측 제1대구치', w: 1.04, h: 0.80, d: 1.08 },
+      { fdi: 27, arch: 'upper', side: 'L', posIdx: 6, type: 'molar',    label: '상악 좌측 제2대구치', w: 0.96, h: 0.76, d: 1.02 },
+      { fdi: 28, arch: 'upper', side: 'L', posIdx: 7, type: 'molar',    label: '상악 좌측 제3대구치', w: 0.88, h: 0.72, d: 0.94 },
+
+      { fdi: 41, arch: 'lower', side: 'R', posIdx: 0, type: 'incisor',  label: '하악 우측 중절치',   w: 0.54, h: 0.94, d: 0.60 },
+      { fdi: 42, arch: 'lower', side: 'R', posIdx: 1, type: 'incisor',  label: '하악 우측 측절치',   w: 0.59, h: 0.96, d: 0.63 },
+      { fdi: 43, arch: 'lower', side: 'R', posIdx: 2, type: 'canine',   label: '하악 우측 견치',     w: 0.68, h: 1.06, d: 0.74 },
+      { fdi: 44, arch: 'lower', side: 'R', posIdx: 3, type: 'premolar', label: '하악 우측 제1소구치', w: 0.70, h: 0.86, d: 0.76 },
+      { fdi: 45, arch: 'lower', side: 'R', posIdx: 4, type: 'premolar', label: '하악 우측 제2소구치', w: 0.72, h: 0.84, d: 0.80 },
+      { fdi: 46, arch: 'lower', side: 'R', posIdx: 5, type: 'molar',    label: '하악 우측 제1대구치', w: 1.10, h: 0.78, d: 1.02 },
+      { fdi: 47, arch: 'lower', side: 'R', posIdx: 6, type: 'molar',    label: '하악 우측 제2대구치', w: 1.02, h: 0.75, d: 0.98 },
+      { fdi: 48, arch: 'lower', side: 'R', posIdx: 7, type: 'molar',    label: '하악 우측 제3대구치', w: 0.94, h: 0.72, d: 0.92 },
+
+      { fdi: 31, arch: 'lower', side: 'L', posIdx: 0, type: 'incisor',  label: '하악 좌측 중절치',   w: 0.54, h: 0.94, d: 0.60 },
+      { fdi: 32, arch: 'lower', side: 'L', posIdx: 1, type: 'incisor',  label: '하악 좌측 측절치',   w: 0.59, h: 0.96, d: 0.63 },
+      { fdi: 33, arch: 'lower', side: 'L', posIdx: 2, type: 'canine',   label: '하악 좌측 견치',     w: 0.68, h: 1.06, d: 0.74 },
+      { fdi: 34, arch: 'lower', side: 'L', posIdx: 3, type: 'premolar', label: '하악 좌측 제1소구치', w: 0.70, h: 0.86, d: 0.76 },
+      { fdi: 35, arch: 'lower', side: 'L', posIdx: 4, type: 'premolar', label: '하악 좌측 제2소구치', w: 0.72, h: 0.84, d: 0.80 },
+      { fdi: 36, arch: 'lower', side: 'L', posIdx: 5, type: 'molar',    label: '하악 좌측 제1대구치', w: 1.10, h: 0.78, d: 1.02 },
+      { fdi: 37, arch: 'lower', side: 'L', posIdx: 6, type: 'molar',    label: '하악 좌측 제2대구치', w: 1.02, h: 0.75, d: 0.98 },
+      { fdi: 38, arch: 'lower', side: 'L', posIdx: 7, type: 'molar',    label: '하악 좌측 제3대구치', w: 0.94, h: 0.72, d: 0.92 }
+    ];
+
+    const SNAP_THRESHOLD = 0.80;
+
+    let workMode = 'scaling';
+    let revealAllMissed = false;
+    let scene, camera, renderer, controls, teethGroup;
+    let raycaster, pointer;
+    let toothObjects = [];
+    let toothByFdi = {};
+
+    let isDemoPlaying = false;
+    let demoElapsed = 0;
+    let cameraTween = null;
+
+    let isScrubbing = false;
+    let lastScrubLocal = null;
+    let lastScrubToothFdi = null;
+    let activeToothFdi = null;
+
+    let trailRibbonMesh = null;
+    const trailPoints = [];
+    const MAX_TRAIL_POINTS = 96;
+    const TRAIL_LIFETIME = 680;
+
+    function createAnatomicalCrownGeometry(spec) {
+      const { arch, side, type, w, h, d } = spec;
+      const isUpper = arch === 'upper';
+      const mesialSign = side === 'R' ? 1 : -1;
+
+      const radialSegs = 84;
+      const heightSegs = 52;
+      const geom = new THREE.CylinderGeometry(1, 1, 1, radialSegs, heightSegs, false);
+      const pos = geom.attributes.position;
+      const v = new THREE.Vector3();
+
+      const tNormArr = new Float32Array(pos.count);
+
+      for (let i = 0; i < pos.count; i++) {
+        v.fromBufferAttribute(pos, i);
+        const tNorm = THREE.MathUtils.clamp(v.y + 0.5, 0, 1);
+        tNormArr[i] = tNorm;
+
+        const cProg = isUpper ? (1.0 - tNorm) : tNorm;
+
+        const r = Math.hypot(v.x, v.z);
+        const theta = Math.atan2(v.x, v.z);
+        const cosT = Math.cos(theta);
+        const sinT = Math.sin(theta);
+        const isMesial = (sinT * mesialSign) > 0;
+
+        let widthProfile, depthProfile;
+        if (type === 'incisor') {
+          widthProfile = 0.74 + 0.32 * Math.pow(cProg, 0.55);
+          depthProfile = (cProg < 0.28)
+            ? THREE.MathUtils.lerp(0.86, 1.06, cProg / 0.28)
+            : THREE.MathUtils.lerp(1.06, 0.24, Math.pow((cProg - 0.28) / 0.72, 1.15));
+        } else if (type === 'canine') {
+          widthProfile = (cProg < 0.58)
+            ? THREE.MathUtils.lerp(0.78, 1.05, cProg / 0.58)
+            : THREE.MathUtils.lerp(1.05, 0.28, Math.pow((cProg - 0.58) / 0.42, 1.2));
+          depthProfile = (cProg < 0.30)
+            ? THREE.MathUtils.lerp(0.88, 1.08, cProg / 0.30)
+            : THREE.MathUtils.lerp(1.08, 0.28, (cProg - 0.30) / 0.70);
+        } else if (type === 'premolar') {
+          widthProfile = (cProg < 0.62)
+            ? THREE.MathUtils.lerp(0.82, 1.04, cProg / 0.62)
+            : THREE.MathUtils.lerp(1.04, 0.76, (cProg - 0.62) / 0.38);
+          depthProfile = (cProg < 0.34)
+            ? THREE.MathUtils.lerp(0.86, 1.06, cProg / 0.34)
+            : THREE.MathUtils.lerp(1.06, 0.74, (cProg - 0.34) / 0.66);
+        } else {
+          widthProfile = (cProg < 0.55)
+            ? THREE.MathUtils.lerp(0.84, 1.04, cProg / 0.55)
+            : THREE.MathUtils.lerp(1.04, 0.84, (cProg - 0.55) / 0.45);
+          depthProfile = (cProg < 0.36)
+            ? THREE.MathUtils.lerp(0.86, 1.06, cProg / 0.36)
+            : THREE.MathUtils.lerp(1.06, 0.82, (cProg - 0.36) / 0.64);
+        }
+
+        let superEllipse = 1.0;
+        if (type === 'molar' || type === 'premolar') {
+          const sq = Math.pow(Math.abs(sinT), 4) + Math.pow(Math.abs(cosT), 4);
+          superEllipse = 1.0 + 0.14 * (1.0 - sq);
+        }
+
+        const boxy = 0.86 * (1.0 + 0.7 * (1.0 / Math.max(Math.abs(sinT), Math.abs(cosT), 0.001) - 1.0));
+        let x = v.x * (w * 0.5) * widthProfile * superEllipse * boxy;
+        let z = v.z * (d * 0.5) * depthProfile * superEllipse * boxy;
+
+        if ((type === 'incisor' || type === 'canine') && cosT < -0.15) {
+          const lingualWeight = Math.min(1, (-cosT - 0.15) / 0.85);
+          if (cProg < 0.34) {
+            z -= Math.sin((cProg / 0.34) * Math.PI) * (d * 0.11) * lingualWeight;
+          } else if (cProg < 0.92) {
+            const fossa = Math.sin(((cProg - 0.34) / 0.58) * Math.PI) * Math.max(0, 1 - Math.abs(sinT) * 1.25);
+            z += fossa * (d * 0.14) * lingualWeight;
+          }
+        }
+
+        let heightScale = 1.0;
+        const rimFactor = Math.pow(Math.min(1, r), 1.4);
+
+        if (type === 'incisor') {
+          if (!isMesial && cProg > 0.78) {
+            const distRound = Math.pow((cProg - 0.78) / 0.22, 2);
+            heightScale -= 0.085 * distRound * Math.abs(sinT);
+            x *= (1.0 - 0.08 * distRound);
+          }
+        } else if (type === 'canine') {
+          const cuspPeak = Math.exp(-Math.pow(sinT * 1.9, 2)) * (0.55 + 0.45 * Math.max(0, cosT));
+          heightScale += 0.16 * cuspPeak * Math.pow(cProg, 1.5);
+        } else if (type === 'premolar') {
+          if (cProg > 0.62) {
+            const occlT = (cProg - 0.62) / 0.38;
+            const buccalCusp = Math.exp(-Math.pow((cosT - 0.62) * 2.4, 2)) * Math.exp(-Math.pow(sinT * 1.5, 2));
+            const lingualCusp = Math.exp(-Math.pow((cosT + 0.62) * 2.4, 2)) * Math.exp(-Math.pow(sinT * 1.5, 2));
+            const centralGroove = Math.exp(-Math.pow(cosT * 3.8, 2));
+            heightScale += occlT * (0.14 * buccalCusp + 0.10 * lingualCusp - 0.09 * centralGroove * (1 - rimFactor * 0.4));
+          }
+        } else if (type === 'molar') {
+          if (cProg > 0.64) {
+            const occlT = (cProg - 0.64) / 0.36;
+            const cusp4 = Math.pow(Math.abs(sinT * cosT) * 2.0, 1.15) * rimFactor;
+            const centralFossa = (1.0 - rimFactor);
+            const grooves = Math.exp(-Math.pow(cosT * 4.5, 2)) + Math.exp(-Math.pow(sinT * 4.5, 2));
+            heightScale += occlT * (0.12 * cusp4 - 0.09 * centralFossa - 0.035 * grooves);
+          }
+        }
+
+        const cejScallop = (1.0 - cProg) * 0.055 * (Math.abs(sinT) - 0.35 * Math.abs(cosT));
+        const crownHeightOffset = cProg * h * heightScale + cejScallop;
+        const y = isUpper ? (h - crownHeightOffset) : (-h + crownHeightOffset);
+
+        pos.setXYZ(i, x, y, z);
+      }
+
+      geom.deleteAttribute('uv');
+      const colors = new Float32Array(pos.count * 3);
+      geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      geom.userData.tNormArr = tNormArr;
+      geom.userData.radialSegs = radialSegs;
+      geom.userData.heightSegs = heightSegs;
+
+      geom.computeVertexNormals();
+      return geom;
+    }
+
+    function classifyVertexZone(vx, vy, vz, tNorm, spec, mode) {
+      const isUpper = spec.arch === 'upper';
+      const cProg = isUpper ? (1.0 - tNorm) : tNorm;
+
+      const nx = vx / (spec.w * 0.5);
+      const nz = vz / (spec.d * 0.5);
+      const radialHoriz = Math.hypot(nx, nz);
+
+      const isOcclusal = (cProg >= 0.85) || (cProg >= 0.78 && radialHoriz < 0.52);
+      if (isOcclusal) {
+        return mode === 'polishing' ? 4 : -1;
+      }
+
+      if (cProg < 0.025 && radialHoriz < 0.55) {
+        return -1;
+      }
+
+      const absNx = Math.abs(nx);
+      const absNz = Math.abs(nz);
+
+      if (mode === 'scaling') {
+        if (absNx > 0.66 && absNx >= absNz * 1.12 && cProg >= 0.015 && cProg <= 0.42) {
+          return nx >= 0 ? 2 : 3;
+        }
+        const isCervicalBand = isUpper
+          ? (tNorm >= 0.82 && tNorm <= 0.99)
+          : (tNorm >= 0.01 && tNorm <= 0.18);
+
+        if (isCervicalBand) {
+          return nz >= 0 ? 0 : 1;
+        }
+        return -1;
+      } else {
+        if (absNx > absNz * 1.18) {
+          return nx >= 0 ? 2 : 3;
+        }
+        return nz >= 0 ? 0 : 1;
+      }
+    }
+
+    function getZoneNames(mode) {
+      return mode === 'scaling'
+        ? ['순/협면 치경부', '설/구개면 치경부', '근심 인접면', '원심 인접면']
+        : ['순/협면', '설/구개면', '근심면', '원심면', '교합/절단면'];
+    }
+
+    function getToothArchTransform(spec) {
+      const isUpper = spec.arch === 'upper';
+      const sideSign = spec.side === 'R' ? -1 : 1;
+      const idx = spec.posIdx;
+
+      const arcAngle = sideSign * (0.11 + idx * 0.178 + Math.max(0, idx - 3) * 0.025);
+      const radiusX = 4.55;
+      const radiusZ = 5.45;
+
+      const x = Math.sin(arcAngle) * radiusX;
+      const z = Math.cos(arcAngle) * radiusZ - 2.35;
+
+      const curveDip = Math.pow(idx / 7, 1.55) * 0.34;
+      const yBase = isUpper ? (0.86 - curveDip) : (-0.86 + curveDip);
+
+      const yaw = arcAngle;
+      const roll = -sideSign * (0.04 + idx * 0.012) * (isUpper ? 1 : -0.75);
+      const pitch = isUpper ? (0.08 + idx * 0.014) : (-0.08 - idx * 0.014);
+
+      return { x, y: yBase, z, yaw, roll, pitch };
+    }
+
+    function initThreeScene() {
+      const container = document.getElementById('canvas-container');
+      scene = new THREE.Scene();
+
+      camera = new THREE.PerspectiveCamera(42, container.clientWidth / container.clientHeight, 0.1, 120);
+      camera.position.set(0, 1.45, 13.6);
+
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+      renderer.setSize(container.clientWidth, container.clientHeight);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 0.96;
+      container.appendChild(renderer.domElement);
+
+      controls = new THREE.OrbitControls(camera, renderer.domElement);
+      controls.enableDamping = true;
+      controls.dampingFactor = 0.065;
+      controls.target.set(0, 0.0, 0.25);
+      controls.minDistance = 4.2;
+      controls.maxDistance = 22.0;
+      controls.maxPolarAngle = Math.PI * 0.82;
+      controls.minPolarAngle = Math.PI * 0.18;
+
+      const hemiLight = new THREE.HemisphereLight(0xf8fafc, 0x334155, 0.92);
+      hemiLight.position.set(0, 14, 6);
+      scene.add(hemiLight);
+
+      const keyLight = new THREE.DirectionalLight(0xffffff, 1.05);
+      keyLight.position.set(6.5, 11.5, 13.0);
+      scene.add(keyLight);
+
+      const fillLight = new THREE.DirectionalLight(0xe0f2fe, 0.42);
+      fillLight.position.set(-8.5, 4.5, -10.0);
+      scene.add(fillLight);
+
+      const rimLight = new THREE.DirectionalLight(0xbae6fd, 0.36);
+      rimLight.position.set(0, -7.5, 7.5);
+      scene.add(rimLight);
+
+      const gridHelper = new THREE.GridHelper(24, 24, 0x1e293b, 0x111827);
+      gridHelper.position.y = -4.2;
+      scene.add(gridHelper);
+
+      teethGroup = new THREE.Group();
+      scene.add(teethGroup);
+
+      const trailGeom = new THREE.BufferGeometry();
+      const maxVerts = MAX_TRAIL_POINTS * 2;
+      const trailPos = new Float32Array(maxVerts * 3);
+      const trailCol = new Float32Array(maxVerts * 4);
+      const indices = [];
+      for (let i = 0; i < MAX_TRAIL_POINTS - 1; i++) {
+        const a = i * 2, b = i * 2 + 1, c = (i + 1) * 2, d = (i + 1) * 2 + 1;
+        indices.push(a, b, c, b, d, c);
+      }
+      trailGeom.setAttribute('position', new THREE.BufferAttribute(trailPos, 3));
+      trailGeom.setAttribute('color', new THREE.BufferAttribute(trailCol, 4));
+      trailGeom.setIndex(indices);
+
+      const trailMat = new THREE.MeshBasicMaterial({
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.92,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending
+      });
+      trailRibbonMesh = new THREE.Mesh(trailGeom, trailMat);
+      trailRibbonMesh.frustumCulled = false;
+      trailRibbonMesh.renderOrder = 10;
+      scene.add(trailRibbonMesh);
+
+      toothObjects = [];
+      toothByFdi = {};
+
+      TOOTH_SPECS.forEach((spec) => {
+        const geom = createAnatomicalCrownGeometry(spec);
+        const posAttr = geom.attributes.position;
+        const vCount = posAttr.count;
+        const tNormArr = geom.userData.tNormArr;
+
+        const zoneByVertex = new Int8Array(vCount);
+        const zoneVertexIndices = [[], [], [], [], []];
+
+        for (let i = 0; i < vCount; i++) {
+          const vx = posAttr.getX(i);
+          const vy = posAttr.getY(i);
+          const vz = posAttr.getZ(i);
+          const zIdx = classifyVertexZone(vx, vy, vz, tNormArr[i], spec, workMode);
+          zoneByVertex[i] = zIdx;
+          if (zIdx >= 0 && zIdx < 5) zoneVertexIndices[zIdx].push(i);
+        }
+
+        const mat = new THREE.MeshStandardMaterial({
+          vertexColors: true,
+          roughness: 0.25,
+          metalness: 0.03
+        });
+
+        mat.onBeforeCompile = (shader) => {
+          shader.uniforms.uTime = { value: 0 };
+          mat.userData.shader = shader;
+          shader.vertexShader = shader.vertexShader
+            .replace('#include <common>', `#include <common>
+varying vec3 vLocalPos;
+varying vec3 vColorVarying;`)
+            .replace('#include <begin_vertex>', `#include <begin_vertex>
+vLocalPos = position;
+vColorVarying = color;`);
+
+          shader.fragmentShader = shader.fragmentShader
+            .replace('#include <common>', `#include <common>
+uniform float uTime;
+varying vec3 vLocalPos;
+varying vec3 vColorVarying;`)
+            .replace('#include <dithering_fragment>', `
+              float gridX = smoothstep(0.95, 1.0, abs(sin(vLocalPos.x * 26.0)));
+              float gridY = smoothstep(0.95, 1.0, abs(sin(vLocalPos.y * 26.0)));
+              float gridZ = smoothstep(0.95, 1.0, abs(sin(vLocalPos.z * 26.0)));
+              float microGrid = max(gridX, max(gridY, gridZ));
+
+              float isBase = smoothstep(0.20, 0.0, length(vColorVarying - vec3(0.94, 0.95, 0.97)));
+              gl_FragColor.rgb -= vec3(0.055, 0.065, 0.085) * microGrid * isBase * 0.45;
+
+              float isBlue = smoothstep(0.25, 0.0, length(vColorVarying - vec3(0.03, 0.34, 1.0)));
+              gl_FragColor.rgb += vec3(0.04, 0.16, 0.45) * isBlue * (0.72 + 0.28 * sin(uTime * 4.5));
+
+              float isGrayMissed = smoothstep(0.24, 0.0, length(vColorVarying - vec3(0.33, 0.38, 0.46)));
+              float grayPulse = 0.12 + 0.10 * sin(uTime * 3.8);
+              gl_FragColor.rgb += vec3(0.22, 0.26, 0.32) * isGrayMissed * grayPulse;
+
+              #include <dithering_fragment>
+            `);
+        };
+
+        const mesh = new THREE.Mesh(geom, mat);
+        const tf = getToothArchTransform(spec);
+        mesh.position.set(tf.x, tf.y, tf.z);
+        mesh.rotation.set(tf.pitch, tf.yaw, tf.roll, 'YXZ');
+        mesh.userData.fdi = spec.fdi;
+
+        teethGroup.add(mesh);
+
+        const obj = {
+          spec,
+          mesh,
+          geom,
+          mat,
+          vCount,
+          tNormArr,
+          zoneByVertex,
+          zoneVertexIndices,
+          paintArr: new Float32Array(vCount),
+          missedAlphaArr: new Float32Array(vCount),
+          zoneCoverage: [0, 0, 0, 0, 0],
+          zoneSnapped: [false, false, false, false, false],
+          toothPct: 0
+        };
+
+        toothObjects.push(obj);
+        toothByFdi[spec.fdi] = obj;
+      });
+
+      rebuildZonesForMode(workMode, true);
+
+      raycaster = new THREE.Raycaster();
+      pointer = new THREE.Vector2(-99, -99);
+
+      const dom = renderer.domElement;
+      dom.addEventListener('pointerdown', onPointerDown, { passive: false });
+      window.addEventListener('pointermove', onPointerMove, { passive: false });
+      window.addEventListener('pointerup', onPointerUp, { passive: false });
+      dom.addEventListener('pointerleave', onPointerLeave);
+      window.addEventListener('resize', onWindowResize);
+    }
+
+    function rebuildZonesForMode(mode, resetScores = true) {
+      toothObjects.forEach((obj) => {
+        const posAttr = obj.geom.attributes.position;
+        const zoneByVertex = obj.zoneByVertex;
+        const zoneVertexIndices = obj.zoneVertexIndices;
+
+        for (let z = 0; z < 5; z++) zoneVertexIndices[z].length = 0;
+
+        for (let i = 0; i < obj.vCount; i++) {
+          const zIdx = classifyVertexZone(
+            posAttr.getX(i), posAttr.getY(i), posAttr.getZ(i),
+            obj.tNormArr[i], obj.spec, mode
+          );
+          zoneByVertex[i] = zIdx;
+          if (zIdx >= 0 && zIdx < 5) zoneVertexIndices[zIdx].push(i);
+        }
+
+        if (resetScores) {
+          obj.paintArr.fill(0);
+          obj.missedAlphaArr.fill(0);
+          obj.zoneCoverage = [0, 0, 0, 0, 0];
+          obj.zoneSnapped = [false, false, false, false, false];
+          obj.toothPct = 0;
+        }
+        updateToothVertexColors(obj);
+      });
+
+      recomputeAllStats();
+      renderMinimap();
+      updateActiveToothCard();
+    }
+
+    function updateToothVertexColors(obj) {
+      const colAttr = obj.geom.attributes.color;
+      const paintArr = obj.paintArr;
+      const missedAlphaArr = obj.missedAlphaArr;
+
+      const baseR = 0.94, baseG = 0.95, baseB = 0.97;
+      const blueR = 0.03, blueG = 0.34, blueB = 1.00;
+      const cyanR = 0.22, cyanG = 0.78, cyanB = 1.00;
+      const grayR = 0.33, grayG = 0.38, grayB = 0.46;
+
+      for (let i = 0; i < obj.vCount; i++) {
+        const p = paintArr[i];
+        const m = missedAlphaArr[i];
+
+        let r = baseR, g = baseG, b = baseB;
+
+        if (m > 0.001) {
+          const mf = Math.min(1, m);
+          r = THREE.MathUtils.lerp(r, grayR, mf);
+          g = THREE.MathUtils.lerp(g, grayG, mf);
+          b = THREE.MathUtils.lerp(b, grayB, mf);
+        }
+
+        if (p > 0.001) {
+          const pf = Math.min(1, p);
+          const coreMix = Math.max(0, (pf - 0.55) / 0.45) * 0.25;
+          const targetR = THREE.MathUtils.lerp(blueR, cyanR, coreMix);
+          const targetG = THREE.MathUtils.lerp(blueG, cyanG, coreMix);
+          const targetB = THREE.MathUtils.lerp(blueB, cyanB, coreMix);
+          r = THREE.MathUtils.lerp(r, targetR, pf);
+          g = THREE.MathUtils.lerp(g, targetG, pf);
+          b = THREE.MathUtils.lerp(b, targetB, pf);
+        }
+
+        colAttr.setXYZ(i, r, g, b);
+      }
+
+      colAttr.needsUpdate = true;
+    }
+
+    function applyBrushAtLocalPoint(obj, localPoint, prevLocalPoint = null) {
+      const posAttr = obj.geom.attributes.position;
+      const zoneByVertex = obj.zoneByVertex;
+      const zoneVertexIndices = obj.zoneVertexIndices;
+      const paintArr = obj.paintArr;
+
+      const isScaling = workMode === 'scaling';
+      const brushRadius = isScaling ? 0.068 : 0.31;
+      const brushStrength = isScaling ? 0.98 : 0.78;
+      const activeZoneCount = isScaling ? 4 : 5;
+
+      const samplePts = [localPoint];
+      if (prevLocalPoint) {
+        const dist = localPoint.distanceTo(prevLocalPoint);
+        const steps = Math.min(14, Math.max(1, Math.ceil(dist / (brushRadius * 0.28))));
+        for (let s = 1; s < steps; s++) {
+          samplePts.push(new THREE.Vector3().lerpVectors(prevLocalPoint, localPoint, s / steps));
+        }
+      }
+
+      let anyModified = false;
+
+      for (let z = 0; z < activeZoneCount; z++) {
+        if (obj.zoneSnapped[z]) continue;
+        const vList = zoneVertexIndices[z];
+        for (let k = 0; k < vList.length; k++) {
+          const idx = vList[k];
+          const vx = posAttr.getX(idx);
+          const vy = posAttr.getY(idx);
+          const vz = posAttr.getZ(idx);
+
+          let maxInf = 0;
+          for (let pIdx = 0; pIdx < samplePts.length; pIdx++) {
+            const sp = samplePts[pIdx];
+            const dx = vx - sp.x;
+            const dy = vy - sp.y;
+            const dz = vz - sp.z;
+            const dSq = dx * dx + dy * dy + dz * dz;
+            const rSq = brushRadius * brushRadius;
+            if (dSq < rSq) {
+              const d = Math.sqrt(dSq);
+              const falloff = Math.pow(1.0 - d / brushRadius, isScaling ? 1.15 : 1.35);
+              if (falloff > maxInf) maxInf = falloff;
+            }
+          }
+
+          if (maxInf > 0.005) {
+            const nextVal = Math.min(1.0, paintArr[idx] + maxInf * brushStrength);
+            if (nextVal > paintArr[idx] + 0.001) {
+              paintArr[idx] = nextVal;
+              anyModified = true;
+            }
+          }
+        }
+      }
+
+      if (anyModified) {
+        const prevSnapSnapshot = obj.zoneSnapped.slice();
+        recomputeToothCoverage(obj);
+
+        for (let z = 0; z < activeZoneCount; z++) {
+          if (!prevSnapSnapshot[z] && obj.zoneSnapped[z]) {
+            const vList = zoneVertexIndices[z];
+            for (let k = 0; k < vList.length; k++) {
+              paintArr[vList[k]] = 1.0;
+            }
+          }
+        }
+
+        const nextPaint = new Float32Array(paintArr);
+        const rSegs = obj.geom.userData.radialSegs;
+        const hSegs = obj.geom.userData.heightSegs;
+        const stride = rSegs + 1;
+        const smoothPasses = isScaling ? 1 : 2;
+        const blendFactor = isScaling ? 0.14 : 0.28;
+
+        for (let pass = 0; pass < smoothPasses; pass++) {
+          for (let iy = 1; iy < hSegs; iy++) {
+            for (let ix = 0; ix < rSegs; ix++) {
+              const i = iy * stride + ix;
+              if (zoneByVertex[i] < 0) continue;
+              if (isScaling && paintArr[i] > 0.85) continue;
+
+              const leftIdx = iy * stride + ((ix - 1 + rSegs) % rSegs);
+              const rightIdx = iy * stride + ((ix + 1) % rSegs);
+              const downIdx = (iy - 1) * stride + ix;
+              const upIdx = (iy + 1) * stride + ix;
+
+              const avg = (paintArr[leftIdx] + paintArr[rightIdx] + paintArr[downIdx] + paintArr[upIdx]) * 0.25;
+              if (avg > paintArr[i]) {
+                nextPaint[i] = THREE.MathUtils.lerp(paintArr[i], avg, blendFactor);
+              }
+            }
+          }
+          paintArr.set(nextPaint);
+        }
+
+        recomputeToothCoverage(obj);
+        updateToothVertexColors(obj);
+        recomputeAllStats();
+        activeToothFdi = obj.spec.fdi;
+        updateActiveToothCard();
+        renderMinimap();
+      }
+    }
+
+    function recomputeToothCoverage(obj) {
+      const activeZoneCount = workMode === 'scaling' ? 4 : 5;
+      const paintArr = obj.paintArr;
+
+      for (let z = 0; z < 5; z++) {
+        if (z >= activeZoneCount) {
+          obj.zoneCoverage[z] = 0;
+          obj.zoneSnapped[z] = false;
+          continue;
+        }
+        const vList = obj.zoneVertexIndices[z];
+        if (!vList || vList.length === 0) {
+          obj.zoneCoverage[z] = 1;
+          obj.zoneSnapped[z] = true;
+          continue;
+        }
+        let coveredCount = 0;
+        for (let k = 0; k < vList.length; k++) {
+          if (paintArr[vList[k]] >= 0.45) coveredCount++;
+        }
+        const rawRatio = coveredCount / vList.length;
+        if (rawRatio >= SNAP_THRESHOLD || obj.zoneSnapped[z]) {
+          obj.zoneSnapped[z] = true;
+          obj.zoneCoverage[z] = 1.0;
+        } else {
+          obj.zoneCoverage[z] = Math.min(0.99, rawRatio / SNAP_THRESHOLD);
+        }
+      }
+
+      let sum = 0;
+      for (let z = 0; z < activeZoneCount; z++) sum += obj.zoneCoverage[z];
+      obj.toothPct = sum / activeZoneCount;
+    }
+
+    let globalStats = { totalFaces: 128, completedFaces: 0, remainingFaces: 128, overallPct: 0 };
+
+    function recomputeAllStats() {
+      const facesPerTooth = workMode === 'scaling' ? 4 : 5;
+      const totalFaces = TOOTH_SPECS.length * facesPerTooth;
+      let completedFaces = 0;
+      let weightedSum = 0;
+
+      toothObjects.forEach((obj) => {
+        for (let z = 0; z < facesPerTooth; z++) {
+          if (obj.zoneSnapped[z] || obj.zoneCoverage[z] >= 0.999) {
+            completedFaces += 1;
+          }
+          weightedSum += obj.zoneCoverage[z];
+        }
+      });
+
+      const remainingFaces = Math.max(0, totalFaces - completedFaces);
+      const overallPct = (weightedSum / totalFaces) * 100;
+
+      globalStats = { totalFaces, completedFaces, remainingFaces, overallPct };
+
+      const pctStr = `${overallPct.toFixed(1)}%`;
+      document.getElementById('total-pct-text').textContent = pctStr;
+      document.getElementById('mobile-mini-pct').textContent = pctStr;
+      document.getElementById('total-progress-bar').style.width = `${Math.min(100, overallPct).toFixed(1)}%`;
+      document.getElementById('stat-total-faces').textContent = `${totalFaces}면`;
+      document.getElementById('stat-touched-faces').textContent = `${completedFaces}면`;
+      document.getElementById('stat-remaining-faces').textContent = `${remainingFaces}면`;
+    }
+
+    function appendTrailPoint(worldPos, nowMs) {
+      if (!worldPos) return;
+      const last = trailPoints[trailPoints.length - 1];
+      if (last && last.pos.distanceTo(worldPos) < 0.015) {
+        last.time = nowMs;
+        return;
+      }
+      trailPoints.push({ pos: worldPos.clone(), time: nowMs });
+      if (trailPoints.length > MAX_TRAIL_POINTS) {
+        trailPoints.shift();
+      }
+    }
+
+    function updateTrailRibbon(nowMs) {
+      if (!trailRibbonMesh) return;
+      while (trailPoints.length > 0 && (nowMs - trailPoints[0].time) > TRAIL_LIFETIME) {
+        trailPoints.shift();
+      }
+
+      const posAttr = trailRibbonMesh.geometry.attributes.position;
+      const colAttr = trailRibbonMesh.geometry.attributes.color;
+      const count = trailPoints.length;
+
+      for (let i = 0; i < MAX_TRAIL_POINTS * 2; i++) {
+        posAttr.setXYZ(i, 0, -999, 0);
+        colAttr.setXYZW(i, 0, 0, 0, 0);
+      }
+
+      if (count >= 2) {
+        const camDir = new THREE.Vector3();
+        camera.getWorldDirection(camDir);
+        const baseWidth = workMode === 'scaling' ? 0.026 : 0.072;
+
+        for (let i = 0; i < count; i++) {
+          const pt = trailPoints[i];
+          const ageRatio = 1.0 - THREE.MathUtils.clamp((nowMs - pt.time) / TRAIL_LIFETIME, 0, 1);
+          const posRatio = i / (count - 1);
+          const taper = Math.pow(posRatio, 1.45) * Math.pow(ageRatio, 0.75);
+
+          const tangent = new THREE.Vector3();
+          if (i < count - 1) {
+            tangent.subVectors(trailPoints[i + 1].pos, pt.pos);
+          } else {
+            tangent.subVectors(pt.pos, trailPoints[i - 1].pos);
+          }
+          if (tangent.lengthSq() < 1e-8) tangent.set(1, 0, 0);
+          tangent.normalize();
+
+          const sideVec = new THREE.Vector3().crossVectors(tangent, camDir);
+          if (sideVec.lengthSq() < 1e-6) sideVec.set(0, 1, 0);
+          sideVec.normalize();
+
+          const halfW = baseWidth * Math.max(0.04, taper);
+          const lx = pt.pos.x - sideVec.x * halfW;
+          const ly = pt.pos.y - sideVec.y * halfW;
+          const lz = pt.pos.z - sideVec.z * halfW;
+
+          const rx = pt.pos.x + sideVec.x * halfW;
+          const ry = pt.pos.y + sideVec.y * halfW;
+          const rz = pt.pos.z + sideVec.z * halfW;
+
+          posAttr.setXYZ(i * 2, lx, ly, lz);
+          posAttr.setXYZ(i * 2 + 1, rx, ry, rz);
+
+          const alpha = Math.min(0.95, taper * 1.15);
+          const r = THREE.MathUtils.lerp(0.05, 0.35, posRatio);
+          const g = THREE.MathUtils.lerp(0.45, 0.90, posRatio);
+          const b = 1.0;
+
+          colAttr.setXYZW(i * 2, r, g, b, alpha);
+          colAttr.setXYZW(i * 2 + 1, r, g, b, alpha);
+        }
+      }
+
+      posAttr.needsUpdate = true;
+      colAttr.needsUpdate = true;
+    }
+
+    function updateCursorVisual(clientX, clientY, isHitTooth) {
+      const cursorEl = document.getElementById('custom-tool-cursor');
+      if (clientX < 0 || clientY < 0) {
+        cursorEl.classList.add('opacity-0');
+        return;
+      }
+      cursorEl.classList.remove('opacity-0');
+      cursorEl.style.transform = `translate3d(${clientX}px, ${clientY}px, 0)`;
+
+      const scalerSvg = document.getElementById('cursor-svg-scaler');
+      const polishSvg = document.getElementById('cursor-svg-polishing');
+      if (workMode === 'scaling') {
+        scalerSvg.classList.remove('hidden');
+        polishSvg.classList.add('hidden');
+        const dot = document.getElementById('scaler-contact-dot');
+        dot.style.transform = isScrubbing ? 'scale(1.45)' : (isHitTooth ? 'scale(1.15)' : 'scale(0.9)');
+      } else {
+        scalerSvg.classList.add('hidden');
+        polishSvg.classList.remove('hidden');
+        const ring = document.getElementById('polishing-contact-ring');
+        ring.style.transform = isScrubbing ? 'scale(1.22)' : (isHitTooth ? 'scale(1.05)' : 'scale(0.88)');
+      }
+    }
+
+    function getToothRaycastHit(clientX, clientY) {
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+      pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(pointer, camera);
+      const meshes = toothObjects.map((o) => o.mesh);
+      const hits = raycaster.intersectObjects(meshes, false);
+      return hits.length > 0 ? hits[0] : null;
+    }
+
+    function onPointerDown(e) {
+      if (e.button !== undefined && e.button !== 0 && e.pointerType === 'mouse') return;
+      if (isDemoPlaying) stopDemo();
+
+      const hit = getToothRaycastHit(e.clientX, e.clientY);
+      updateCursorVisual(e.clientX, e.clientY, !!hit);
+
+      if (hit) {
+        controls.enabled = false;
+        isScrubbing = true;
+        cameraTween = null;
+
+        const fdi = hit.object.userData.fdi;
+        const obj = toothByFdi[fdi];
+        if (obj) {
+          const localPt = obj.mesh.worldToLocal(hit.point.clone());
+          applyBrushAtLocalPoint(obj, localPt, null);
+          lastScrubLocal = localPt;
+          lastScrubToothFdi = fdi;
+          appendTrailPoint(hit.point, performance.now());
+        }
+      } else {
+        controls.enabled = true;
+        isScrubbing = false;
+        lastScrubLocal = null;
+        lastScrubToothFdi = null;
+      }
+    }
+
+    function onPointerMove(e) {
+      const hit = getToothRaycastHit(e.clientX, e.clientY);
+      updateCursorVisual(e.clientX, e.clientY, !!hit);
+
+      if (!isScrubbing) return;
+      e.preventDefault();
+
+      if (hit) {
+        const fdi = hit.object.userData.fdi;
+        const obj = toothByFdi[fdi];
+        if (obj) {
+          const localPt = obj.mesh.worldToLocal(hit.point.clone());
+          const prevPt = (lastScrubToothFdi === fdi) ? lastScrubLocal : null;
+          applyBrushAtLocalPoint(obj, localPt, prevPt);
+          lastScrubLocal = localPt;
+          lastScrubToothFdi = fdi;
+          appendTrailPoint(hit.point, performance.now());
+        }
+      } else {
+        lastScrubLocal = null;
+        lastScrubToothFdi = null;
+      }
+    }
+
+    function onPointerUp() {
+      isScrubbing = false;
+      lastScrubLocal = null;
+      lastScrubToothFdi = null;
+      controls.enabled = true;
+    }
+
+    function onPointerLeave() {
+      updateCursorVisual(-9999, -9999, false);
+      onPointerUp();
+    }
+
+    function onWindowResize() {
+      const container = document.getElementById('canvas-container');
+      if (!container || !camera || !renderer) return;
+      camera.aspect = container.clientWidth / container.clientHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(container.clientWidth, container.clientHeight);
+    }
+
+    // 4단계 시연 경로 샘플링: 스케일링(상악 순·협면 연속 보간) & 치면세마(치아당 위아래 2회 수직 왕복)
+    function sampleCrownDemoLocal(obj, u, sweepIndex, isUpper, sideSign) {
+      const spec = obj.spec;
+      const archSign = isUpper ? 1 : -1;
+
+      if (workMode === 'scaling') {
+        const cervicalY = spec.h * 0.89;
+        const midY = spec.h * 0.68;
+        const proximalTipY = spec.h * 0.55;
+
+        const mesialAngle = sideSign * 1.18;
+        const distalAngle = -sideSign * 1.26;
+        const buccalPeak = 0.0;
+
+        const goMesialFirst = (sweepIndex % 2 === 0);
+        const startAngle = goMesialFirst ? mesialAngle : distalAngle;
+        const endAngle = goMesialFirst ? distalAngle : mesialAngle;
+
+        let theta, cHeight;
+        if (u < 0.24) {
+          const t = u / 0.24;
+          theta = THREE.MathUtils.lerp(startAngle, buccalPeak, t);
+          cHeight = THREE.MathUtils.lerp(proximalTipY, cervicalY, Math.pow(t, 0.72));
+        } else if (u < 0.76) {
+          const t = (u - 0.24) / 0.52;
+          theta = THREE.MathUtils.lerp(buccalPeak, endAngle, t);
+          cHeight = THREE.MathUtils.lerp(cervicalY, midY, Math.sin(t * Math.PI * 0.5));
+        } else {
+          const t = (u - 0.76) / 0.24;
+          theta = endAngle;
+          cHeight = THREE.MathUtils.lerp(midY, proximalTipY, t);
+        }
+
+        const rx = (spec.w * 0.5) * 0.99;
+        const rz = (spec.d * 0.5) * 0.99;
+        const lx = Math.sin(theta) * rx;
+        const lz = Math.cos(theta) * rz;
+        const ly = archSign * (spec.h - cHeight);
+        return new THREE.Vector3(lx, ly, lz);
+      } else {
+        // 치면세마 모드: 한 치아당 위·아래 수직으로 정확히 2번 왕복 (2 사이클 = 4π)
+        const theta = THREE.MathUtils.lerp(-sideSign * 0.95, sideSign * 0.95, u);
+        const vertWave = 0.5 - 0.5 * Math.cos(u * Math.PI * 4.0);
+        const cHeight = THREE.MathUtils.lerp(spec.h * 0.14, spec.h * 0.92, vertWave);
+
+        const rx = (spec.w * 0.5) * 0.98;
+        const rz = (spec.d * 0.5) * 0.98;
+        const lx = Math.sin(theta) * rx;
+        const lz = Math.cos(theta) * rz;
+        const ly = archSign * (spec.h - cHeight);
+        return new THREE.Vector3(lx, ly, lz);
+      }
+    }
+
+    function toggleDemo() {
+      if (isDemoPlaying) stopDemo();
+      else startDemo();
+    }
+
+    function startDemo() {
+      isDemoPlaying = true;
+      demoElapsed = 0;
+      cameraTween = null;
+
+      document.getElementById('demo-play-icon').innerHTML = '<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>';
+      document.getElementById('demo-btn-label').textContent = '시연 일시정지';
+      document.getElementById('demo-stage-banner').classList.remove('hidden');
+    }
+
+    function stopDemo() {
+      isDemoPlaying = false;
+      document.getElementById('demo-play-icon').innerHTML = '<path d="M8 5v14l11-7z"/>';
+      document.getElementById('demo-btn-label').textContent = '4단계 시연 재생';
+      document.getElementById('demo-stage-banner').classList.add('hidden');
+      updateCursorVisual(-9999, -9999, false);
+    }
+
+    const DEMO_STAGES = [
+      { idx: 0, title: '상악 순·협면 (왼쪽 끝 #28 → 오른쪽 끝 #18)', arch: 'upper', order: [28,27,26,25,24,23,22,21,11,12,13,14,15,16,17,18], camPos: [0, 2.35, 11.4], target: [0, 0.55, 1.3] },
+      { idx: 1, title: '하악 순·협면 (오른쪽 끝 #48 → 왼쪽 끝 #38)', arch: 'lower', order: [48,47,46,45,44,43,42,41,31,32,33,34,35,36,37,38], camPos: [0, -1.65, 11.4], target: [0, -0.55, 1.3] },
+      { idx: 2, title: '상악 설·구개면 (오른쪽 끝 #18 → 왼쪽 끝 #28)', arch: 'upper', order: [18,17,16,15,14,13,12,11,21,22,23,24,25,26,27,28], camPos: [0, 3.1, -11.6], target: [0, 0.55, 0.4] },
+      { idx: 3, title: '하악 설면 (왼쪽 끝 #38 → 오른쪽 끝 #48)', arch: 'lower', order: [38,37,36,35,34,33,32,31,41,42,43,44,45,46,47,48], camPos: [0, -2.4, -11.6], target: [0, -0.55, 0.4] }
+    ];
+
+    function stepDemoSimulation(dtSec, nowMs) {
+      const stageDuration = 11.5;
+      const totalDuration = stageDuration * 4;
+      demoElapsed += dtSec;
+
+      if (demoElapsed >= totalDuration) {
+        stopDemo();
+        openSummaryModal();
+        return;
+      }
+
+      const stageIdx = Math.min(3, Math.floor(demoElapsed / stageDuration));
+      const stageProgress = (demoElapsed - stageIdx * stageDuration) / stageDuration;
+      const stage = DEMO_STAGES[stageIdx];
+
+      document.getElementById('demo-stage-badge').textContent = `${stageIdx + 1}단계 / 4단계`;
+      document.getElementById('demo-stage-title').textContent = stage.title;
+      for (let i = 0; i < 4; i++) {
+        const dot = document.getElementById(`stage-dot-${i + 1}`);
+        if (i < stageIdx) dot.className = 'w-6 h-1.5 rounded-full bg-blue-500 transition-all';
+        else if (i === stageIdx) dot.className = 'w-6 h-1.5 rounded-full bg-cyan-400 transition-all';
+        else dot.className = 'w-6 h-1.5 rounded-full bg-slate-700 transition-all';
+      }
+
+      const desiredCamPos = new THREE.Vector3(...stage.camPos);
+      const desiredTarget = new THREE.Vector3(...stage.target);
+      camera.position.lerp(desiredCamPos, 1 - Math.exp(-dtSec * 3.2));
+      controls.target.lerp(desiredTarget, 1 - Math.exp(-dtSec * 3.8));
+
+      const numTeeth = stage.order.length;
+      const exactToothFloat = stageProgress * numTeeth;
+      const toothIdx = Math.min(numTeeth - 1, Math.floor(exactToothFloat));
+      const u = exactToothFloat - toothIdx;
+
+      const fdi = stage.order[toothIdx];
+      const obj = toothByFdi[fdi];
+      if (!obj) return;
+
+      const isLingualStage = (stageIdx >= 2);
+      const sideSign = isLingualStage ? -1 : 1;
+
+      const subSteps = workMode === 'scaling' ? 8 : 5;
+      let latestWorldPt = null;
+
+      for (let s = 0; s < subSteps; s++) {
+        const uSub = Math.max(0, Math.min(1, u - ((subSteps - 1 - s) / subSteps) * (1 / numTeeth) * 0.85));
+        const localPt = sampleCrownDemoLocal(obj, uSub, toothIdx, obj.spec.arch === 'upper', sideSign);
+        const prevLocal = (s > 0 || uSub > 0.02)
+          ? sampleCrownDemoLocal(obj, Math.max(0, uSub - 0.035), toothIdx, obj.spec.arch === 'upper', sideSign)
+          : null;
+
+        applyBrushAtLocalPoint(obj, localPt, prevLocal);
+        latestWorldPt = obj.mesh.localToWorld(localPt.clone());
+        appendTrailPoint(latestWorldPt, nowMs - (subSteps - 1 - s) * 10);
+      }
+
+      if (latestWorldPt) {
+        const proj = latestWorldPt.clone().project(camera);
+        const rect = renderer.domElement.getBoundingClientRect();
+        const sx = (proj.x * 0.5 + 0.5) * rect.width + rect.left;
+        const sy = (-proj.y * 0.5 + 0.5) * rect.height + rect.top;
+        updateCursorVisual(sx, sy, true);
+      }
+    }
+
+    function setWorkMode(mode) {
+      if (workMode === mode) return;
+      workMode = mode;
+
+      const btnScaling = document.getElementById('btn-mode-scaling');
+      const btnPolishing = document.getElementById('btn-mode-polishing');
+      const instDot = document.getElementById('inst-dot');
+      const instTitle = document.getElementById('inst-title');
+      const instDesc = document.getElementById('inst-desc');
+      const brushScaleLabel = document.getElementById('brush-scale-label');
+      const brushPreviewDot = document.getElementById('brush-preview-dot');
+      const topBadge = document.getElementById('top-instrument-badge');
+      const modeSpecTag = document.getElementById('mode-spec-tag');
+      const benchmarkBadge = document.getElementById('benchmark-badge');
+
+      if (mode === 'scaling') {
+        btnScaling.className = 'py-2 px-2 rounded-lg text-xs font-bold transition-all bg-blue-600 text-white shadow-md shadow-blue-600/30 flex flex-col items-center';
+        btnPolishing.className = 'py-2 px-2 rounded-lg text-xs font-bold transition-all text-slate-400 hover:text-white flex flex-col items-center';
+        instDot.className = 'w-2.5 h-2.5 rounded-full bg-cyan-400 shrink-0';
+        instTitle.textContent = '초음파 스케일러 펜 커서';
+        instDesc.textContent = '치경부·인접면 0.5x 정밀 선 · 연속 경로';
+        brushScaleLabel.textContent = '0.5x';
+        brushPreviewDot.className = 'inline-block w-1.5 h-1.5 rounded-full bg-cyan-400 transition-all';
+        topBadge.textContent = '초음파 스케일러 (0.5x) · 128면 기준';
+        modeSpecTag.textContent = '교합면 제외 4면';
+        benchmarkBadge.textContent = '한 명당 128면';
+      } else {
+        btnPolishing.className = 'py-2 px-2 rounded-lg text-xs font-bold transition-all bg-cyan-600 text-white shadow-md shadow-cyan-600/30 flex flex-col items-center';
+        btnScaling.className = 'py-2 px-2 rounded-lg text-xs font-bold transition-all text-slate-400 hover:text-white flex flex-col items-center';
+        instDot.className = 'w-2.5 h-2.5 rounded-full bg-sky-300 shrink-0';
+        instTitle.textContent = '콘트라 앵글 러버컵 펜 커서';
+        instDesc.textContent = '3x 회전 러버컵 · 치아당 상하 2회 왕복';
+        brushScaleLabel.textContent = '3.0x';
+        brushPreviewDot.className = 'inline-block w-3 h-3 rounded-full bg-sky-300 transition-all';
+        topBadge.textContent = '콘트라 앵글 러버컵 (3x) · 160면 기준';
+        modeSpecTag.textContent = '전 치면 5면';
+        benchmarkBadge.textContent = '한 명당 160면';
+      }
+
+      rebuildZonesForMode(mode, true);
+    }
+
+    function setCameraView(viewName) {
+      if (isDemoPlaying) stopDemo();
+      document.querySelectorAll('.view-btn').forEach((b) => {
+        b.className = 'view-btn px-2.5 py-1.5 rounded-lg text-xs font-bold text-slate-300 hover:text-white transition-all';
+      });
+      const activeBtn = document.getElementById(`btn-view-${viewName}`);
+      if (activeBtn) activeBtn.className = 'view-btn px-2.5 py-1.5 rounded-lg text-xs font-bold bg-blue-600 text-white shadow-sm transition-all';
+
+      let pos, target;
+      if (viewName === 'buccal') { pos = new THREE.Vector3(0, 0.85, 12.2); target = new THREE.Vector3(0, 0.0, 0.8); }
+      else if (viewName === 'lingual') { pos = new THREE.Vector3(0, 1.15, -12.4); target = new THREE.Vector3(0, 0.0, 0.2); }
+      else { pos = new THREE.Vector3(0, 1.45, 13.6); target = new THREE.Vector3(0, 0.0, 0.25); }
+      cameraTween = { pos, target };
+    }
+
+    function focusOnTooth(fdi) {
+      if (isDemoPlaying) stopDemo();
+      const obj = toothByFdi[fdi];
+      if (!obj) return;
+      activeToothFdi = fdi;
+      updateActiveToothCard();
+
+      const worldPos = new THREE.Vector3();
+      obj.mesh.getWorldPosition(worldPos);
+      const outward = new THREE.Vector3(worldPos.x, 0, worldPos.z + 2.35);
+      if (outward.lengthSq() < 0.001) outward.set(0, 0, 1);
+      outward.normalize();
+      const yLift = obj.spec.arch === 'upper' ? 1.15 : -0.85;
+      const camPos = worldPos.clone().addScaledVector(outward, 5.2).add(new THREE.Vector3(0, yLift, 0));
+      cameraTween = { pos: camPos, target: worldPos.clone() };
+    }
+
+    const minimapHitBoxes = [];
+    function renderMinimap() {
+      const canvas = document.getElementById('minimap-canvas');
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      const w = canvas.width, h = canvas.height;
+      ctx.clearRect(0, 0, w, h);
+      minimapHitBoxes.length = 0;
+
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(w / 2, 6); ctx.lineTo(w / 2, h - 6);
+      ctx.moveTo(10, h / 2); ctx.lineTo(w - 10, h / 2);
+      ctx.stroke();
+
+      const cx = w / 2;
+      toothObjects.forEach((obj) => {
+        const { fdi, arch, side, posIdx } = obj.spec;
+        const isUpper = arch === 'upper';
+        const sideSign = side === 'R' ? -1 : 1;
+        const angle = sideSign * (0.14 + posIdx * 0.175);
+        const rx = w * 0.39;
+        const ry = h * 0.37;
+        const archCenterY = isUpper ? (h * 0.46) : (h * 0.54);
+
+        const tx = cx + Math.sin(angle) * rx;
+        const ty = isUpper ? (archCenterY - Math.cos(angle) * ry * 0.85) : (archCenterY + Math.cos(angle) * ry * 0.85);
+        const r = posIdx >= 5 ? 6.2 : (posIdx >= 3 ? 5.3 : 4.6);
+
+        const pct = obj.toothPct;
+        let fill = '#64748b';
+        if (pct >= 0.999) fill = '#2563eb';
+        else if (pct > 0.02) fill = '#38bdf8';
+
+        ctx.beginPath();
+        ctx.arc(tx, ty, r, 0, Math.PI * 2);
+        ctx.fillStyle = fill;
+        ctx.fill();
+        ctx.lineWidth = (activeToothFdi === fdi) ? 2.2 : 1;
+        ctx.strokeStyle = (activeToothFdi === fdi) ? '#ffffff' : 'rgba(15, 23, 42, 0.85)';
+        ctx.stroke();
+
+        minimapHitBoxes.push({ fdi, x: tx, y: ty, r: r + 3 });
+      });
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+      const mmCanvas = document.getElementById('minimap-canvas');
+      if (mmCanvas) {
+        mmCanvas.addEventListener('click', (e) => {
+          const rect = mmCanvas.getBoundingClientRect();
+          const scaleX = mmCanvas.width / rect.width;
+          const scaleY = mmCanvas.height / rect.height;
+          const mx = (e.clientX - rect.left) * scaleX;
+          const my = (e.clientY - rect.top) * scaleY;
+
+          for (let i = minimapHitBoxes.length - 1; i >= 0; i--) {
+            const b = minimapHitBoxes[i];
+            if (Math.hypot(mx - b.x, my - b.y) <= b.r) {
+              focusOnTooth(b.fdi);
+              break;
+            }
+          }
+        });
+      }
+    });
+
+    function updateActiveToothCard() {
+      const typeEl = document.getElementById('active-tooth-type');
+      const nameEl = document.getElementById('active-tooth-name');
+      const pctEl = document.getElementById('active-tooth-pct');
+      const barEl = document.getElementById('active-tooth-bar');
+      const pillsEl = document.getElementById('active-zone-pills');
+
+      if (!activeToothFdi || !toothByFdi[activeToothFdi]) {
+        typeEl.textContent = '대기 중';
+        nameEl.textContent = '치아 표면을 문질러 드로잉하세요';
+        pctEl.textContent = '--%';
+        barEl.style.width = '0%';
+        pillsEl.innerHTML = '';
+        return;
+      }
+
+      const obj = toothByFdi[activeToothFdi];
+      const pctNum = obj.toothPct * 100;
+      typeEl.textContent = TYPE_KOREAN[obj.spec.type] || obj.spec.type;
+      nameEl.textContent = `#${obj.spec.fdi} ${obj.spec.label}`;
+      pctEl.textContent = `${pctNum.toFixed(0)}%`;
+      barEl.style.width = `${Math.min(100, pctNum).toFixed(0)}%`;
+
+      const zoneNames = getZoneNames(workMode);
+      pillsEl.innerHTML = zoneNames.map((zName, idx) => {
+        const snapped = obj.zoneSnapped[idx] || obj.zoneCoverage[idx] >= 0.99;
+        const zPct = Math.round(obj.zoneCoverage[idx] * 100);
+        const cls = snapped
+          ? 'bg-blue-500/25 text-blue-200 border-blue-400/40'
+          : 'bg-slate-800/80 text-slate-300 border-slate-600/40';
+        return `<span class="px-1.5 py-0.5 rounded text-[10px] font-semibold border ${cls}">${zName} ${snapped ? '100%' : zPct + '%'}</span>`;
+      }).join('');
+    }
+
+    function openSummaryModal() {
+      revealAllMissed = true;
+      const facesPerTooth = workMode === 'scaling' ? 4 : 5;
+      const zoneNames = getZoneNames(workMode);
+
+      document.getElementById('modal-mode-label').textContent = workMode === 'scaling'
+        ? '스케일링 모드 (32치 × 4면 = 128면 기준)'
+        : '치면세마 모드 (32치 × 5면 = 160면 기준)';
+      document.getElementById('modal-pct').textContent = `${globalStats.overallPct.toFixed(1)}%`;
+      document.getElementById('modal-touched').textContent = `${globalStats.completedFaces}면`;
+      document.getElementById('modal-missed').textContent = `${globalStats.remainingFaces}면`;
+
+      const listEl = document.getElementById('missed-list-container');
+      const incompleteTeeth = [];
+
+      toothObjects.forEach((obj) => {
+        const missedZones = [];
+        for (let z = 0; z < facesPerTooth; z++) {
+          if (!obj.zoneSnapped[z] && obj.zoneCoverage[z] < 0.999) {
+            missedZones.push({ name: zoneNames[z], pct: Math.round(obj.zoneCoverage[z] * 100) });
+          }
+        }
+        if (missedZones.length > 0) incompleteTeeth.push({ obj, missedZones });
+      });
+
+      document.getElementById('modal-tooth-count').textContent = `${incompleteTeeth.length}개 치아 잔여`;
+
+      if (incompleteTeeth.length === 0) {
+        listEl.innerHTML = `<div class="p-6 text-center rounded-xl bg-blue-950/30 border border-blue-500/30 text-blue-200 text-xs font-bold">모든 대상 치면(${globalStats.totalFaces}면)이 80% 이상 스냅 완성되었습니다!</div>`;
+      } else {
+        listEl.innerHTML = incompleteTeeth.map(({ obj, missedZones }) => {
+          const tagsHtml = missedZones.map((mz) =>
+            `<span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-700/80 text-slate-200 border border-slate-500/40">${mz.name} (${mz.pct}%)</span>`
+          ).join('');
+          return `
+            <button onclick="focusFromModal(${obj.spec.fdi})" class="w-full text-left p-2.5 rounded-xl bg-slate-900/90 hover:bg-slate-800/90 border border-slate-800 hover:border-slate-500/50 transition-all flex items-center justify-between gap-2">
+              <div>
+                <div class="text-xs font-extrabold text-white">#${obj.spec.fdi} ${obj.spec.label}</div>
+                <div class="flex flex-wrap gap-1 mt-1">${tagsHtml}</div>
+              </div>
+              <span class="text-xs font-extrabold font-mono-num text-slate-300 shrink-0">${Math.round(obj.toothPct * 100)}%</span>
+            </button>`;
+        }).join('');
+      }
+
+      document.getElementById('summary-modal').classList.remove('hidden');
+    }
+
+    function closeSummaryModal() {
+      document.getElementById('summary-modal').classList.add('hidden');
+    }
+
+    function focusFromModal(fdi) {
+      closeSummaryModal();
+      focusOnTooth(fdi);
+    }
+
+    function resetSimulation() {
+      if (isDemoPlaying) stopDemo();
+      revealAllMissed = false;
+      activeToothFdi = null;
+      trailPoints.length = 0;
+      rebuildZonesForMode(workMode, true);
+      setCameraView('all');
+    }
+
+    let mobilePanelOpen = true;
+    function toggleMobilePanel() {
+      mobilePanelOpen = !mobilePanelOpen;
+      const panel = document.getElementById('right-panel');
+      const chevron = document.getElementById('panel-chevron');
+      if (mobilePanelOpen) {
+        panel.classList.remove('translate-y-[120%]', 'opacity-0', 'pointer-events-none');
+        chevron.style.transform = 'rotate(0deg)';
+      } else {
+        panel.classList.add('translate-y-[120%]', 'opacity-0', 'pointer-events-none');
+        chevron.style.transform = 'rotate(180deg)';
+      }
+    }
+
+    let prevTimeMs = performance.now();
+    function animate(nowMs) {
+      requestAnimationFrame(animate);
+      const dtSec = Math.min(0.05, Math.max(0.001, (nowMs - prevTimeMs) / 1000));
+      prevTimeMs = nowMs;
+
+      if (isDemoPlaying) {
+        stepDemoSimulation(dtSec, nowMs);
+      } else if (cameraTween) {
+        camera.position.lerp(cameraTween.pos, 1 - Math.exp(-dtSec * 6.0));
+        controls.target.lerp(cameraTween.target, 1 - Math.exp(-dtSec * 6.0));
+        if (camera.position.distanceTo(cameraTween.pos) < 0.02 && controls.target.distanceTo(cameraTween.target) < 0.02) {
+          cameraTween = null;
+        }
+      }
+
+      const activeZoneCount = workMode === 'scaling' ? 4 : 5;
+      for (let t = 0; t < toothObjects.length; t++) {
+        const obj = toothObjects[t];
+        const paintArr = obj.paintArr;
+        const missedAlphaArr = obj.missedAlphaArr;
+        const zoneByVertex = obj.zoneByVertex;
+        let toothColorChanged = false;
+
+        for (let i = 0; i < obj.vCount; i++) {
+          const zIdx = zoneByVertex[i];
+          const isTargetZone = (zIdx >= 0 && zIdx < activeZoneCount);
+          const isSnappedZone = isTargetZone && obj.zoneSnapped[zIdx];
+
+          let targetMissed = 0;
+          if (isTargetZone && !isSnappedZone && paintArr[i] < 0.35) {
+            if (revealAllMissed) {
+              targetMissed = 1.0;
+            } else if (!isDemoPlaying && (globalStats.overallPct > 1.5 || activeToothFdi !== null)) {
+              const phase = (i * 0.17 + t * 0.73) % 6.28318;
+              const wave = 0.5 + 0.5 * Math.sin(nowMs * 0.0024 + phase);
+              targetMissed = wave > 0.72 ? (wave - 0.72) * 2.2 : 0;
+            }
+          }
+
+          if (Math.abs(missedAlphaArr[i] - targetMissed) > 0.008) {
+            missedAlphaArr[i] = THREE.MathUtils.lerp(missedAlphaArr[i], targetMissed, 1 - Math.exp(-dtSec * 7.5));
+            toothColorChanged = true;
+          }
+        }
+
+        if (toothColorChanged) {
+          updateToothVertexColors(obj);
+        }
+
+        if (obj.mat.userData.shader) {
+          obj.mat.userData.shader.uniforms.uTime.value = nowMs * 0.001;
+        }
+      }
+
+      updateTrailRibbon(nowMs);
+      controls.update();
+      renderer.render(scene, camera);
+    }
+
+    initThreeScene();
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>
