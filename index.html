@@ -1883,10 +1883,6 @@
     // Mobile/desktop drawer handling for the clinical panel
     const mqDesktop = window.matchMedia('(min-width: 1024px)');
 
-    function isMobileView() {
-      return window.innerWidth < 1024;
-    }
-
     function setMobilePanelOpen(open) {
       const panel = document.getElementById('right-panel');
       const chevron = document.getElementById('panel-chevron');
@@ -1909,6 +1905,7 @@
     }
 
     if (mqDesktop.addEventListener) mqDesktop.addEventListener('change', syncPanelForViewport);
+    else if (mqDesktop.addListener) mqDesktop.addListener(syncPanelForViewport);
 
     function onWindowResize() {
       if (!camera || !renderer) return;
