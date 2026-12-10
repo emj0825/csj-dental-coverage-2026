@@ -364,6 +364,11 @@
 
     const SNAP_THRESHOLD = 0.80;
 
+    // 시연 타이밍·경로 파라미터(스케일링 가로 이동 / 치면세마 5면 스윕)
+    const SCALING_PASSES = 5;              // 한 치아당 가로 패스 횟수(치경부 → 인접면 위쪽으로 한 단씩)
+    const SCALING_STAGE_DURATION = 12.8;   // 스케일링 단계 길이(초)
+    const POLISHING_STAGE_DURATION = 11.5; // 치면세마 단계 길이(초)
+
     // ── 기구(붓) 접촉 반경 — 원본 그대로 유지(시각적 붓 크기·0.5x 라벨과 일치) ─────
     // 초정밀 얇은 스케일러 0.068 / 치면세마 3x 러버컵 0.38
     const MANUAL_SCALING_BRUSH_RADIUS = 0.068;
@@ -786,6 +791,51 @@
         activeToothFdi = toothObj.spec.fdi;
       }
       updateActiveToothCard();
+    }
+
+    // 치면세마 모드: 시연이 지나간 면(순·협 또는 설·구개)과 인접·교합면을 채운다.
+    // 진행률(normX)만큼 칠하고, 치아 구간 끝(forceFull)에서는 남은 정점까지 모두 채워
+    // 프레임률이 낮은 기기에서도 흰색·회색 빈 곳이 남지 않게 한다.
+    function fillPolishingZones(toothObj, isBuccal, sweepSign, fillRatio, forceFull) {
+      const targetZone = isBuccal ? 0 : 1;
+      const halfSpanW = toothObj.spec.w * 0.5;
+      const vCount = toothObj.vertCount;
+      const lPos = toothObj.localPositions;
+      const zoneWanted = (z) => z === targetZone || z === 2 || z === 3 || z === 4;
+      let changed = false;
+
+      for (let i = 0; i < vCount; i++) {
+        const z = toothObj.polishingMask[i];
+        if (!zoneWanted(z) || toothObj.polishingPainted[i] === 1) continue;
+        const normX = THREE.MathUtils.clamp((lPos[i * 3] * sweepSign + halfSpanW) / (halfSpanW * 2), 0, 1);
+        if (forceFull || normX <= fillRatio) {
+          toothObj.polishingPainted[i] = 1;
+          changed = true;
+        }
+      }
+      if (!changed) return;
+
+      for (let z = 0; z < 5; z++) {
+        if (!zoneWanted(z)) continue;
+        let hit = 0;
+        for (let i = 0; i < vCount; i++) {
+          if (toothObj.polishingMask[i] === z && toothObj.polishingPainted[i] === 1) hit += toothObj.polishingWeight[i];
+        }
+        const enough = toothObj.polishingTotals[z] > 0
+          ? hit / toothObj.polishingTotals[z] >= SNAP_THRESHOLD
+          : true;
+        toothObj.polishingZoneRatio[z] = toothObj.polishingTotals[z] > 0 ? hit / toothObj.polishingTotals[z] : 1.0;
+        if (enough || (forceFull && toothObj.polishingTotals[z] > 0)) {
+          toothObj.polishingZoneDone[z] = true;
+          toothObj.polishingZoneRatio[z] = 1.0;
+          for (let i = 0; i < vCount; i++) {
+            if (toothObj.polishingMask[i] === z) toothObj.polishingPainted[i] = 1;
+          }
+        }
+      }
+
+      updateToothVertexColors(toothObj);
+      updateUIStats();
     }
 
     function finalizePass(t) {
@@ -1301,7 +1351,7 @@
 
       for (let i = 0; i < DEMO_STAGES.length; i++) {
         const st = DEMO_STAGES[i];
-        stageDur = workMode === 'polishing' ? 11.5 : st.duration;
+        stageDur = workMode === 'polishing' ? POLISHING_STAGE_DURATION : SCALING_STAGE_DURATION;
         if (demoElapsed < accTime + stageDur) {
           currentStage = st;
           stageLocalT = (demoElapsed - accTime) / stageDur;
@@ -1361,7 +1411,25 @@
       const zDir = isBuccal ? 1 : -1;
       const cervicalY = isUpper ? (toothObj.spec.h * 0.89) : (-toothObj.spec.h * 0.89);
       const fullOcclusalY = isUpper ? (toothObj.spec.h * 0.22) : (-toothObj.spec.h * 0.22);
-      // 스케일링 모드 시연 시 인접면 수직 진입 깊이도 절반(0.55)까지만 내려가도록 조정
+      // (스케일링 경로는 sampleCrownDemoLocal 안에서 치경부 가로 패스로 정의된다)
+
+      // 근·원심 방향 판정: 아치 정점(중심선)에서 먼 쪽이 원심
+      const mesialWorldSign = toothObj.worldCenter.x > 0 ? -1 : 1;
+      const mesialLocalSign = (toothRightAxis.x * mesialWorldSign) >= 0 ? 1 : -1;
+      // 의도적으로 놓치는 부위(임상 시연): 해당 접촉면(근심/원심) 끝 구간을 비운다.
+      // 가로 패스에서 '경로의 시작·끝'이 근·원심 접촉면이므로 가로 위치로 판정한다.
+      const missDistalCorner = DEMO_CLINICAL_MISSES.has(`${fdi}_distal`)
+        || (isBuccal && DEMO_CLINICAL_MISSES.has(`${fdi}_buccal_distal`))
+        || (!isBuccal && (DEMO_CLINICAL_MISSES.has(`${fdi}_lingual_distal`) || DEMO_CLINICAL_MISSES.has(`${fdi}_palatal_distal`)));
+      const missMesialCorner = !isBuccal && DEMO_CLINICAL_MISSES.has(`${fdi}_lingual_mesial`);
+
+      // 의도적으로 놓치는 부위(치면세마): 해당 치아 경로의 끝/시작 구간을 통째로 비운다(원래 v7과 같은 구간 기준).
+      const polishingMissAt = (tv) =>
+        (DEMO_CLINICAL_MISSES.has(`${fdi}_distal`) && tv > 0.76) ||
+        (DEMO_CLINICAL_MISSES.has(`${fdi}_lingual_distal`) && !isBuccal && tv > 0.72) ||
+        (DEMO_CLINICAL_MISSES.has(`${fdi}_lingual_mesial`) && !isBuccal && tv < 0.28) ||
+        (DEMO_CLINICAL_MISSES.has(`${fdi}_palatal_distal`) && !isBuccal && tv > 0.74) ||
+        (DEMO_CLINICAL_MISSES.has(`${fdi}_buccal_distal`) && isBuccal && tv > 0.76);
 
       function sampleCrownDemoLocal(tVal) {
         // 치면세마 모드: 한 치아당 치경부 ↔ 교합면(절단연) 사이를 위아래 수직 방향으로 정확히 2회 왕복하며 아치 진행 방향으로 이동
@@ -1375,42 +1443,35 @@
           return {
             pos: new THREE.Vector3(xSweep, yOsc, zCurve),
             isEntry: tVal < 0.16,
-            isExit: tVal > 0.84
+            isExit: tVal > 0.84,
+            isMiss: polishingMissAt(tVal)
           };
         }
 
-        // 스케일링 모드: 실제 치관 표면 격자 위를 따라가며 문지르는 경로
-        // (치경부 끝 → 좌우 스윕 + 인접면까지 위아래 스크럽 → 반대쪽 인접면 배출)
-        const aMax = Math.PI * 0.46;
+        // 스케일링 모드: 치경부를 따라 가로(수평) 방향으로 차분하게 이동한다.
+        // 한 높이에서 좌→우로 한 번 훑고, 패스가 바뀌는 모서리에서만 높이를 한 단씩 올린다(타자기식 래스터).
+        // (이전 버전의 위아래 빠른 진동·스크럽 제거 — 수직 이동은 패스 전환부의 작은 한 단뿐)
+        const aMax = Math.PI * 0.50;
         const baseTheta = isBuccal ? 0 : Math.PI;
-        const tCrest = isUpper ? 0.96 : 0.04;
-        const tTip = isUpper ? 0.60 : 0.40;
-        if (tVal < 0.10) {
-          const segT = tVal / 0.10;
-          const smoothT = segT * segT * (3 - 2 * segT);
-          return {
-            pos: surfaceLocalAt(toothObj, THREE.MathUtils.lerp(tTip, tCrest, smoothT),
-              baseTheta - localSweepSign * aMax),
-            isEntry: true, isExit: false
-          };
-        } else if (tVal <= 0.90) {
-          const segT = (tVal - 0.10) / 0.80;
-          const theta = baseTheta + localSweepSign * (segT * 2 - 1) * aMax;
-          const zigCycles = 5.0;
-          const vNorm = 0.5 - 0.5 * Math.cos(segT * Math.PI * 2 * zigCycles);
-          return {
-            pos: surfaceLocalAt(toothObj, THREE.MathUtils.lerp(tCrest, tTip, vNorm), theta),
-            isEntry: false, isExit: false
-          };
-        } else {
-          const segT = (tVal - 0.90) / 0.10;
-          const smoothT = segT * segT * (3 - 2 * segT);
-          return {
-            pos: surfaceLocalAt(toothObj, THREE.MathUtils.lerp(tCrest, tTip, smoothT),
-              baseTheta + localSweepSign * aMax),
-            isEntry: false, isExit: true
-          };
-        }
+        const tCrest = isUpper ? 0.965 : 0.035;   // 치경부(잇몸 경계) 라인
+        const tHigh = isUpper ? 0.575 : 0.425;    // 인접면 위쪽 끝
+        const rawU = THREE.MathUtils.clamp(tVal, 0, 1) * SCALING_PASSES;
+        const passIdx = Math.min(SCALING_PASSES - 1, Math.floor(rawU));
+        const passT = rawU - passIdx;
+        // 짝수 패스는 왼쪽→오른쪽, 홀수 패스는 오른쪽→왼쪽으로 이어 달린다(모서리에서 방향만 바뀜)
+        const passSweep = passIdx % 2 === 0
+          ? THREE.MathUtils.lerp(-aMax, aMax, passT)
+          : THREE.MathUtils.lerp(aMax, -aMax, passT);
+        const theta = baseTheta + localSweepSign * passSweep;
+        // 패스 안에서는 높이가 일정 — 가로로 미끄러지듯 이동하고, 다음 패스에서 한 단 올라간다
+        const tNorm = THREE.MathUtils.lerp(tCrest, tHigh, passIdx / (SCALING_PASSES - 1));
+        const latMesial = (passSweep / aMax) * localSweepSign * zDir * mesialLocalSign;   // +1 = 근심 끝, -1 = 원심 끝
+        return {
+          pos: surfaceLocalAt(toothObj, tNorm, theta),
+          isEntry: tVal < 0.05,
+          isExit: tVal > 0.95,
+          isMiss: (missDistalCorner && latMesial < -0.55) || (missMesialCorner && latMesial > 0.55)
+        };
       }
 
       const sample = sampleCrownDemoLocal(withinToothT);
@@ -1426,15 +1487,7 @@
 
       projectWorldPointToPenCursor(worldPoint);
 
-      // 의도적으로 놓치는 부위: 해당 치아 경로의 끝/시작 구간을 통째로 비운다(원래 v7과 같은 구간 기준).
-      const isMissedEdge = (tv) =>
-        (DEMO_CLINICAL_MISSES.has(`${fdi}_distal`) && tv > 0.76) ||
-        (DEMO_CLINICAL_MISSES.has(`${fdi}_lingual_distal`) && !isBuccal && tv > 0.72) ||
-        (DEMO_CLINICAL_MISSES.has(`${fdi}_lingual_mesial`) && !isBuccal && tv < 0.28) ||
-        (DEMO_CLINICAL_MISSES.has(`${fdi}_palatal_distal`) && !isBuccal && tv > 0.74) ||
-        (DEMO_CLINICAL_MISSES.has(`${fdi}_buccal_distal`) && isBuccal && tv > 0.76);
-
-      const skipEdge = isMissedEdge(withinToothT);
+      const skipEdge = sample.isMiss;
 
       if (!skipEdge) {
         // 프레임률과 무관하게 시연 경로를 빈틈없이 훑도록, 이번 프레임의 진행량만큼만 뒤로 샘플링한다.
@@ -1446,7 +1499,7 @@
           const subT = Math.max(0, withinToothT - (s * tStep));
           const subSample = sampleCrownDemoLocal(subT);
           // 의도적으로 놓치는 부위는 스탬프 단위로만 건너뛴다(프레임 통째로 건너뛰면 프레임률에 따라 도달률이 달라짐)
-          if (isMissedEdge(subT)) continue;
+          if (subSample.isMiss) continue;
           const subWorld = subSample.pos.applyMatrix4(toothObj.mesh.matrixWorld);
           // 시연은 한 프레임에 여러 번 찍으므로 화면 갱신은 프레임당 한 번만
           strokeTooth3D(toothObj, subWorld, worldNormal, s === 0, true);
@@ -1457,50 +1510,20 @@
         }
 
         if (workMode === 'polishing') {
-          const targetZone = isBuccal ? 0 : 1;
           const fillRatio = THREE.MathUtils.clamp(withinToothT * 1.15, 0, 1);
-          const halfSpanW = toothObj.spec.w * 0.5;
-          const vCount = toothObj.vertCount;
-          const lPos = toothObj.localPositions;
-          let changed = false;
-
-          for (let i = 0; i < vCount; i++) {
-            const z = toothObj.polishingMask[i];
-            if ((z === targetZone || z === 2 || z === 3 || z === 4) && toothObj.polishingPainted[i] === 0) {
-              const normX = THREE.MathUtils.clamp((lPos[i * 3] * localSweepSign + halfSpanW) / (halfSpanW * 2), 0, 1);
-              if (normX <= fillRatio) {
-                toothObj.polishingPainted[i] = 1;
-                changed = true;
-              }
-            }
-          }
-          if (changed) {
-            for (let z = 0; z < 5; z++) {
-              if (z === targetZone || z === 2 || z === 3 || z === 4) {
-                let hit = 0;
-                for (let i = 0; i < vCount; i++) {
-                  if (toothObj.polishingMask[i] === z && toothObj.polishingPainted[i] === 1) hit += toothObj.polishingWeight[i];
-                }
-                const r = toothObj.polishingTotals[z] > 0 ? hit / toothObj.polishingTotals[z] : 1;
-                toothObj.polishingZoneRatio[z] = r;
-                if (r >= SNAP_THRESHOLD) {
-                  toothObj.polishingZoneDone[z] = true;
-                  toothObj.polishingZoneRatio[z] = 1.0;
-                  for (let i = 0; i < vCount; i++) {
-                    if (toothObj.polishingMask[i] === z) toothObj.polishingPainted[i] = 1;
-                  }
-                }
-              }
-            }
-            updateToothVertexColors(toothObj);
-            updateUIStats();
-          }
+          fillPolishingZones(toothObj, isBuccal, localSweepSign, fillRatio, false);
         }
       } else {
         lastScrubLocal = null;
         pushTrailPoint(worldPoint.clone().addScaledVector(worldNormal, 0.032), worldNormal);
         activeToothFdi = fdi;
         updateActiveToothCard();
+      }
+
+      // 치면세마: 이 치아 구간이 끝나갈 때 해당 면(순·협 또는 설·구개)과 인접·교합면을 남김없이 채운다.
+      // 도달률이 100%인데 화면에 흰색·회색 빈 곳이 남는 일이 없도록, 프레임률·경로 건너뜀과 무관하게 확정한다.
+      if (workMode === 'polishing' && withinToothT >= 0.86) {
+        fillPolishingZones(toothObj, isBuccal, localSweepSign, 1, true);
       }
 
       const toothWorldCenter = toothObj.worldCenter;
@@ -1756,9 +1779,11 @@
       document.getElementById('active-tooth-pct').textContent = `${st.touched}/${st.total}면 (${st.strokePct.toFixed(0)}%)`;
       document.getElementById('active-tooth-bar').style.width = `${st.strokePct.toFixed(0)}%`;
 
+      // 로컬 +x(zone 2)가 어느 접촉면인지는 좌·우측에 따라 반대다(우측 치아는 +x가 근심).
+      const mesialIsZone2 = t.spec.side === 'R';
       const zoneNames = workMode === 'scaling'
-        ? ['순·협', t.spec.arch === 'upper' ? '구개' : '설측', '근심', '원심']
-        : ['순·협', t.spec.arch === 'upper' ? '구개' : '설측', '근심', '원심', '교합'];
+        ? ['순·협', t.spec.arch === 'upper' ? '구개' : '설측', mesialIsZone2 ? '근심' : '원심', mesialIsZone2 ? '원심' : '근심']
+        : ['순·협', t.spec.arch === 'upper' ? '구개' : '설측', mesialIsZone2 ? '근심' : '원심', mesialIsZone2 ? '원심' : '근심', '교합'];
 
       const pillsContainer = document.getElementById('active-zone-pills');
       pillsContainer.innerHTML = zoneNames.map((name, idx) => {
@@ -1868,9 +1893,10 @@
 
         if (st.touched < st.total) {
           const missedParts = [];
+          const mesialIsZone2 = t.spec.side === 'R';
           const zoneLabels = workMode === 'scaling'
-            ? ['순·협측 치경부', t.spec.arch === 'upper' ? '구개측 치경부' : '설측 치경부', '근심 인접면', '원심 인접면']
-            : ['순·협면', t.spec.arch === 'upper' ? '구개면' : '설면', '근심면', '원심면', '교합면·절단연'];
+            ? ['순·협측 치경부', t.spec.arch === 'upper' ? '구개측 치경부' : '설측 치경부', mesialIsZone2 ? '근심 인접면' : '원심 인접면', mesialIsZone2 ? '원심 인접면' : '근심 인접면']
+            : ['순·협면', t.spec.arch === 'upper' ? '구개면' : '설면', mesialIsZone2 ? '근심면' : '원심면', mesialIsZone2 ? '원심면' : '근심면', '교합면·절단연'];
 
           for (let z = 0; z < st.total; z++) {
             if (!st.doneArr[z]) {
