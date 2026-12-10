@@ -777,11 +777,13 @@
             }
           }
         }
+      }
 
-        if (!deferRefresh) {
-          updateToothVertexColors(toothObj);
-          updateUIStats();
-        }
+      // 정점 변화가 없어도(이미 칠한 면 위를 지나갈 때) 색 버퍼를 실제 상태와 맞춰 둔다.
+      // 과거 프레임에서 갱신되지 않은 흰색·회색이 화면에 남아 '덜 칠해진 곳'처럼 보이는 것을 막는다.
+      if (!deferRefresh) {
+        updateToothVertexColors(toothObj);
+        updateUIStats();
       }
 
       const normalOffset = surfaceNormal ? surfaceNormal.clone().multiplyScalar(0.032) : new THREE.Vector3(0, 0, 0);
@@ -813,7 +815,13 @@
           changed = true;
         }
       }
-      if (!changed) return;
+      if (!changed) {
+        // 시연 서브스텝(strokeTooth3D, deferRefresh)이 이미 칠했거나 80% 스냅으로 면이 완료된 경우
+        // 이 함수가 새로 칠할 정점이 없어도 색 버퍼는 반드시 갱신한다(100%인데 회색으로 남던 원인).
+        updateToothVertexColors(toothObj);
+        updateUIStats();
+        return;
+      }
 
       for (let z = 0; z < 5; z++) {
         if (!zoneWanted(z)) continue;
@@ -883,7 +891,15 @@
       const mask = isScaling ? toothObj.scalingMask : toothObj.polishingMask;
       const painted = isScaling ? toothObj.scalingPainted : toothObj.polishingPainted;
       const missedAlphaArr = isScaling ? toothObj.scalingMissedAlpha : toothObj.polishingMissedAlpha;
+      const doneArr = isScaling ? toothObj.scalingZoneDone : toothObj.polishingZoneDone;
       const vCount = toothObj.vertCount;
+
+      // 불변식: 면이 완료(zoneDone)면 그 면의 모든 정점은 실제로 칠해진 것으로 확정한다.
+      // 진행률 100%와 색 버퍼가 어긋나 '100%인데 설면이 회색'이 되는 일을 구조적으로 막는다.
+      for (let i = 0; i < vCount; i++) {
+        const z = mask[i];
+        if (z >= 0 && doneArr[z]) painted[i] = 1;
+      }
 
       const raw = new Float32Array(vCount * 3);
       // 미작업 기본 치관 톤: 깨끗한 흰색·아이보리 법랑질 (#f0f2f7)
@@ -1338,6 +1354,8 @@
       document.getElementById('demo-btn-label').textContent = '4단계 시연 재생';
       document.getElementById('demo-play-icon').innerHTML = '<path d="M8 5v14l11-7z"/>';
       updateCustomCursorScreenPos(0, 0, false, false);
+      // 시연이 끝나면 전 치아 색 버퍼를 실제 도달 상태와 한 번 더 맞춘다(잔여 미갱신 색 제거).
+      toothObjects.forEach(t => updateToothVertexColors(t));
     }
 
     function updateAutoDemo(dt) {
