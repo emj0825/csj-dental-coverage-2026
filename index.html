@@ -364,6 +364,11 @@
 
     const SNAP_THRESHOLD = 0.80;
 
+    // ── 기구(붓) 접촉 반경 — 원본 그대로 유지(시각적 붓 크기·0.5x 라벨과 일치) ─────
+    // 초정밀 얇은 스케일러 0.068 / 치면세마 3x 러버컵 0.38
+    const MANUAL_SCALING_BRUSH_RADIUS = 0.068;
+    const MANUAL_POLISHING_BRUSH_RADIUS = 0.38;
+
     let workMode = 'scaling';
     let revealAllMissed = false;
     let scene, camera, renderer, controls, teethGroup;
@@ -552,9 +557,29 @@
       }
     }
 
+    // 치관 표면 격자(tNorm × 방사각) 위의 실제 정점을 돌려준다. 시연 궤적을 얇은 붓으로도
+    // 표면에 정확히 밀착시키기 위한 좌표 조회(붓 반경은 바꾸지 않음).
+    function surfaceLocalAt(toothObj, tNorm, theta) {
+      const geom = toothObj.mesh.geometry;
+      const rs = geom.userData.radialSegs || 84;
+      const hs = geom.userData.heightSegs || 52;
+      const GW = rs + 1;
+      // CylinderGeometry의 iy=0 행이 tNorm=1(치경부 쪽 끝)에 해당한다
+      const row = THREE.MathUtils.clamp(Math.round((1 - tNorm) * hs), 0, hs);
+      let a = theta % (Math.PI * 2);
+      if (a < 0) a += Math.PI * 2;
+      const col = Math.round((a / (Math.PI * 2)) * rs) % rs;
+      const i = row * GW + col;
+      const lp = toothObj.localPositions;
+      return new THREE.Vector3(lp[i * 3], lp[i * 3 + 1], lp[i * 3 + 2]);
+    }
+
     function initToothCoverageState(toothObj) {
       const pos = toothObj.mesh.geometry.attributes.position;
       const tNormArr = toothObj.mesh.geometry.userData.tNormArr;
+      const rs = toothObj.mesh.geometry.userData.radialSegs || 84;
+      const hs = toothObj.mesh.geometry.userData.heightSegs || 52;
+      const GW = rs + 1;
       const count = pos.count;
 
       toothObj.vertCount = count;
@@ -585,17 +610,67 @@
         toothObj.localPositions[i * 3 + 1] = vy;
         toothObj.localPositions[i * 3 + 2] = vz;
 
-        const sZone = classifyVertexZone(vx, vy, vz, tNorm, toothObj.spec, 'scaling');
-        toothObj.scalingMask[i] = sZone;
-        if (sZone >= 0) toothObj.scalingTotals[sZone]++;
+        toothObj.scalingMask[i] = classifyVertexZone(vx, vy, vz, tNorm, toothObj.spec, 'scaling');
+        toothObj.polishingMask[i] = classifyVertexZone(vx, vy, vz, tNorm, toothObj.spec, 'polishing');
+      }
 
-        const pZone = classifyVertexZone(vx, vy, vz, tNorm, toothObj.spec, 'polishing');
-        toothObj.polishingMask[i] = pZone;
-        if (pZone >= 0) toothObj.polishingTotals[pZone]++;
+      // 정점별 표면적 가중치 — 치관 격자는 정점 밀도가 균일하지 않으므로(치경부 끝이 촘촘),
+      // 면 도달률을 '정점 개수'가 아니라 '실제 면적' 비율로 계산한다.
+      const vertWeight = new Float32Array(count);
+      {
+        const A = new THREE.Vector3(), B = new THREE.Vector3(), C = new THREE.Vector3();
+        const e1 = new THREE.Vector3(), e2 = new THREE.Vector3();
+        const addTri = (i, j, k) => {
+          A.fromBufferAttribute(pos, i); B.fromBufferAttribute(pos, j); C.fromBufferAttribute(pos, k);
+          e1.subVectors(B, A); e2.subVectors(C, A);
+          const area = e1.cross(e2).length() * 0.5;
+          vertWeight[i] += area / 3; vertWeight[j] += area / 3; vertWeight[k] += area / 3;
+        };
+        for (let y = 0; y < hs; y++) {
+          for (let x = 0; x < rs; x++) {
+            const i00 = y * GW + x, i10 = y * GW + x + 1, i01 = (y + 1) * GW + x, i11 = (y + 1) * GW + x + 1;
+            addTri(i00, i10, i01);
+            addTri(i10, i11, i01);
+          }
+        }
+        let sum = 0, nz = 0;
+        for (let i = 0; i < count; i++) if (vertWeight[i] > 0) { sum += vertWeight[i]; nz++; }
+        const avg = nz > 0 ? sum / nz : 1;
+        for (let i = 0; i < count; i++) if (vertWeight[i] <= 0) vertWeight[i] = avg * 0.5;
+      }
+      toothObj.vertWeight = vertWeight;
+
+      // 면 경계 이행부(이웃 면과 맞닿는 1정점 줄)는 두 면이 공유하는 경계선이라 도달률 계산에서 제외한다.
+      // 점 접촉(얇은 기구)으로는 경계선을 '채울' 수 없는데 그 면적까지 요구하면 실제 손놀림이 과소평가된다.
+      const rimOf = (mask) => {
+        const rim = new Uint8Array(count);
+        for (let y = 1; y < hs; y++) {
+          for (let x = 0; x < rs; x++) {
+            const i = y * GW + x;
+            const z0 = mask[i];
+            if (z0 < 0) continue;
+            if (mask[y * GW + (x + rs - 1) % rs] !== z0 || mask[y * GW + (x + 1) % rs] !== z0 ||
+                mask[(y - 1) * GW + x] !== z0 || mask[(y + 1) * GW + x] !== z0) rim[i] = 1;
+          }
+        }
+        return rim;
+      };
+      const sRim = rimOf(toothObj.scalingMask);
+      const pRim = rimOf(toothObj.polishingMask);
+
+      toothObj.scalingWeight = new Float32Array(count);
+      toothObj.polishingWeight = new Float32Array(count);
+      for (let i = 0; i < count; i++) {
+        const sw = sRim[i] ? 0 : vertWeight[i];
+        const pw = pRim[i] ? 0 : vertWeight[i];
+        toothObj.scalingWeight[i] = sw;
+        toothObj.polishingWeight[i] = pw;
+        if (toothObj.scalingMask[i] >= 0) toothObj.scalingTotals[toothObj.scalingMask[i]] += sw;
+        if (toothObj.polishingMask[i] >= 0) toothObj.polishingTotals[toothObj.polishingMask[i]] += pw;
       }
     }
 
-    function strokeTooth3D(toothObj, worldPoint, surfaceNormal = null, pushTrail = true) {
+    function strokeTooth3D(toothObj, worldPoint, surfaceNormal = null, pushTrail = true, deferRefresh = false) {
       if (!toothObj || !worldPoint) return;
 
       const localHit = toothObj.mesh.worldToLocal(worldPoint.clone());
@@ -607,8 +682,8 @@
       const ratioArr = isScaling ? toothObj.scalingZoneRatio : toothObj.polishingZoneRatio;
       const zoneCount = isScaling ? 4 : 5;
 
-      // 초정밀 얇은 스케일러 반경(0.068) vs 치면세마 3x 러버컵 반경(0.38)
-      const brushRadius = isScaling ? 0.068 : 0.38;
+      // 기구(붓) 접촉 반경 — 시각적 붓 크기 그대로(스케일링 0.5x / 치면세마 3x)
+      const brushRadius = isScaling ? MANUAL_SCALING_BRUSH_RADIUS : MANUAL_POLISHING_BRUSH_RADIUS;
       const brushRadiusSq = brushRadius * brushRadius;
 
       let prevLocal = localHit.clone();
@@ -666,10 +741,11 @@
 
       if (anyVertexChanged) {
         const zoneHits = new Array(zoneCount).fill(0);
+        const vW = isScaling ? toothObj.scalingWeight : toothObj.polishingWeight;
         for (let i = 0; i < vCount; i++) {
           const z = mask[i];
           if (z >= 0 && painted[i] === 1) {
-            zoneHits[z]++;
+            zoneHits[z] += vW[i];
           }
         }
 
@@ -697,8 +773,10 @@
           }
         }
 
-        updateToothVertexColors(toothObj);
-        updateUIStats();
+        if (!deferRefresh) {
+          updateToothVertexColors(toothObj);
+          updateUIStats();
+        }
       }
 
       const normalOffset = surfaceNormal ? surfaceNormal.clone().multiplyScalar(0.032) : new THREE.Vector3(0, 0, 0);
@@ -1219,10 +1297,11 @@
       let accTime = 0;
       let currentStage = null;
       let stageLocalT = 0;
+      let stageDur = 6.4;
 
       for (let i = 0; i < DEMO_STAGES.length; i++) {
         const st = DEMO_STAGES[i];
-        const stageDur = workMode === 'polishing' ? 11.5 : st.duration;
+        stageDur = workMode === 'polishing' ? 11.5 : st.duration;
         if (demoElapsed < accTime + stageDur) {
           currentStage = st;
           stageLocalT = (demoElapsed - accTime) / stageDur;
@@ -1283,8 +1362,6 @@
       const cervicalY = isUpper ? (toothObj.spec.h * 0.89) : (-toothObj.spec.h * 0.89);
       const fullOcclusalY = isUpper ? (toothObj.spec.h * 0.22) : (-toothObj.spec.h * 0.22);
       // 스케일링 모드 시연 시 인접면 수직 진입 깊이도 절반(0.55)까지만 내려가도록 조정
-      const scalingProximalTipY = isUpper ? (toothObj.spec.h * 0.55) : (-toothObj.spec.h * 0.55);
-      const cervicalArchBump = isUpper ? (toothObj.spec.h * 0.025) : (-toothObj.spec.h * 0.025);
 
       function sampleCrownDemoLocal(tVal) {
         // 치면세마 모드: 한 치아당 치경부 ↔ 교합면(절단연) 사이를 위아래 수직 방향으로 정확히 2회 왕복하며 아치 진행 방향으로 이동
@@ -1302,38 +1379,35 @@
           };
         }
 
-        // 스케일링 모드: 1/2로 축소된 인접면 높이에 맞춰 치경부 중심 U자 연속 경로 보간
-        if (tVal < 0.22) {
-          const segT = tVal / 0.22;
+        // 스케일링 모드: 실제 치관 표면 격자 위를 따라가며 문지르는 경로
+        // (치경부 끝 → 좌우 스윕 + 인접면까지 위아래 스크럽 → 반대쪽 인접면 배출)
+        const aMax = Math.PI * 0.46;
+        const baseTheta = isBuccal ? 0 : Math.PI;
+        const tCrest = isUpper ? 0.96 : 0.04;
+        const tTip = isUpper ? 0.60 : 0.40;
+        if (tVal < 0.10) {
+          const segT = tVal / 0.10;
           const smoothT = segT * segT * (3 - 2 * segT);
           return {
-            pos: new THREE.Vector3(
-              -localSweepSign * halfW,
-              THREE.MathUtils.lerp(scalingProximalTipY, cervicalY, smoothT),
-              THREE.MathUtils.lerp(halfD * 0.20 * zDir, halfD * 0.36 * zDir, smoothT)
-            ),
+            pos: surfaceLocalAt(toothObj, THREE.MathUtils.lerp(tTip, tCrest, smoothT),
+              baseTheta - localSweepSign * aMax),
             isEntry: true, isExit: false
           };
-        } else if (tVal <= 0.78) {
-          const segT = (tVal - 0.22) / 0.56;
-          const arcAngle = (segT - 0.5) * Math.PI * 0.88;
+        } else if (tVal <= 0.90) {
+          const segT = (tVal - 0.10) / 0.80;
+          const theta = baseTheta + localSweepSign * (segT * 2 - 1) * aMax;
+          const zigCycles = 5.0;
+          const vNorm = 0.5 - 0.5 * Math.cos(segT * Math.PI * 2 * zigCycles);
           return {
-            pos: new THREE.Vector3(
-              localSweepSign * Math.sin(arcAngle) * halfW,
-              cervicalY + Math.sin(segT * Math.PI) * cervicalArchBump,
-              Math.cos(arcAngle) * halfD * zDir
-            ),
+            pos: surfaceLocalAt(toothObj, THREE.MathUtils.lerp(tCrest, tTip, vNorm), theta),
             isEntry: false, isExit: false
           };
         } else {
-          const segT = (tVal - 0.78) / 0.22;
+          const segT = (tVal - 0.90) / 0.10;
           const smoothT = segT * segT * (3 - 2 * segT);
           return {
-            pos: new THREE.Vector3(
-              localSweepSign * halfW,
-              THREE.MathUtils.lerp(cervicalY, scalingProximalTipY, smoothT),
-              THREE.MathUtils.lerp(halfD * 0.36 * zDir, halfD * 0.20 * zDir, smoothT)
-            ),
+            pos: surfaceLocalAt(toothObj, THREE.MathUtils.lerp(tCrest, tTip, smoothT),
+              baseTheta + localSweepSign * aMax),
             isEntry: false, isExit: true
           };
         }
@@ -1352,20 +1426,34 @@
 
       projectWorldPointToPenCursor(worldPoint);
 
-      const skipEdge =
-        (DEMO_CLINICAL_MISSES.has(`${fdi}_distal`) && sample.isExit) ||
-        (DEMO_CLINICAL_MISSES.has(`${fdi}_lingual_distal`) && !isBuccal && sample.isExit) ||
-        (DEMO_CLINICAL_MISSES.has(`${fdi}_lingual_mesial`) && !isBuccal && sample.isEntry) ||
-        (DEMO_CLINICAL_MISSES.has(`${fdi}_palatal_distal`) && !isBuccal && sample.isExit) ||
-        (DEMO_CLINICAL_MISSES.has(`${fdi}_buccal_distal`) && isBuccal && sample.isExit);
+      // 의도적으로 놓치는 부위: 해당 치아 경로의 끝/시작 구간을 통째로 비운다(원래 v7과 같은 구간 기준).
+      const isMissedEdge = (tv) =>
+        (DEMO_CLINICAL_MISSES.has(`${fdi}_distal`) && tv > 0.76) ||
+        (DEMO_CLINICAL_MISSES.has(`${fdi}_lingual_distal`) && !isBuccal && tv > 0.72) ||
+        (DEMO_CLINICAL_MISSES.has(`${fdi}_lingual_mesial`) && !isBuccal && tv < 0.28) ||
+        (DEMO_CLINICAL_MISSES.has(`${fdi}_palatal_distal`) && !isBuccal && tv > 0.74) ||
+        (DEMO_CLINICAL_MISSES.has(`${fdi}_buccal_distal`) && isBuccal && tv > 0.76);
+
+      const skipEdge = isMissedEdge(withinToothT);
 
       if (!skipEdge) {
-        const subSteps = 8;
+        // 프레임률과 무관하게 시연 경로를 빈틈없이 훑도록, 이번 프레임의 진행량만큼만 뒤로 샘플링한다.
+        // (고정 0.009 간격은 20fps 이하에서 경로에 구멍이 생겼음)
+        const perFrameT = THREE.MathUtils.clamp((dt / stageDur) * nTeeth, 1e-4, 1);
+        const subSteps = THREE.MathUtils.clamp(Math.ceil(perFrameT / 0.008), 6, 24);
+        const tStep = perFrameT / subSteps;
         for (let s = subSteps - 1; s >= 0; s--) {
-          const subT = Math.max(0, withinToothT - (s * 0.009));
+          const subT = Math.max(0, withinToothT - (s * tStep));
           const subSample = sampleCrownDemoLocal(subT);
+          // 의도적으로 놓치는 부위는 스탬프 단위로만 건너뛴다(프레임 통째로 건너뛰면 프레임률에 따라 도달률이 달라짐)
+          if (isMissedEdge(subT)) continue;
           const subWorld = subSample.pos.applyMatrix4(toothObj.mesh.matrixWorld);
-          strokeTooth3D(toothObj, subWorld, worldNormal, s === 0);
+          // 시연은 한 프레임에 여러 번 찍으므로 화면 갱신은 프레임당 한 번만
+          strokeTooth3D(toothObj, subWorld, worldNormal, s === 0, true);
+        }
+        if (workMode === 'scaling') {
+          updateToothVertexColors(toothObj);
+          updateUIStats();
         }
 
         if (workMode === 'polishing') {
@@ -1391,7 +1479,7 @@
               if (z === targetZone || z === 2 || z === 3 || z === 4) {
                 let hit = 0;
                 for (let i = 0; i < vCount; i++) {
-                  if (toothObj.polishingMask[i] === z && toothObj.polishingPainted[i] === 1) hit++;
+                  if (toothObj.polishingMask[i] === z && toothObj.polishingPainted[i] === 1) hit += toothObj.polishingWeight[i];
                 }
                 const r = toothObj.polishingTotals[z] > 0 ? hit / toothObj.polishingTotals[z] : 1;
                 toothObj.polishingZoneRatio[z] = r;
